@@ -359,12 +359,16 @@ struct SpatialMap3D: View {
         let isFloor: Bool
         let source: V3, point: V3
         let d1: Double, d2: Double, delayMs: Double
+        let gainDB: Double, cutoffHz: Double, material: String
     }
 
     /// Fuente imagen espejada en el piso y en el techo; la recta oyente→imagen corta el plano en el punto de rebote.
     private func bounces(_ room: RoomAcoustics) -> [Bounce] {
         let g = RoomGeometry(room: room, speakers: speakers)
         let ceiling = room.vaulted ? g.ceilingY + 0.6 : g.ceilingY      // mismo plano que usa el DSP
+        let mix = pow(10, Double(room.mixDB) / 20) * 2.6                // misma calibración que el DSP
+        let floorSurface = room.carpet ? (0.42, 1400.0, "ALFOMBRA") : (0.7, 11000.0, "PISO DURO")
+        let ceilingSurface = room.vaulted ? (0.5, 6000.0, "TECHO BOMBÉ") : (0.6, 8000.0, "TECHO PLANO")
         var out: [Bounce] = []
         for sp in speakers where !sp.muted {
             let s = Self.position(sp)
@@ -373,9 +377,13 @@ struct SpatialMap3D: View {
                 let t = plane / image.y
                 guard t > 0, t < 1 else { continue }
                 let p = image * t
-                let d1 = (p - s).length, d2 = p.length
+                let d1 = (p - s).length, d2 = p.length, direct = max(0.3, s.length)
+                let surface = isFloor ? floorSurface : ceilingSurface
+                // Nivel del rebote respecto del directo: mezcla × absorción × distancia extra.
+                let gainDB = 20 * log10(mix * surface.0 * direct / max(direct, d1 + d2))
                 out.append(Bounce(id: sp.id, isFloor: isFloor, source: s, point: p, d1: d1, d2: d2,
-                                  delayMs: (d1 + d2 - s.length) / 343 * 1000))
+                                  delayMs: (d1 + d2 - direct) / 343 * 1000, gainDB: gainDB,
+                                  cutoffHz: surface.1, material: surface.2))
             }
         }
         return out
@@ -423,9 +431,14 @@ struct SpatialMap3D: View {
         guard selected != nil else { return }
         for b in bounces(room) where b.id == selected {
             guard let pr = cam.project(b.point) else { continue }
-            let text = "\(b.isFloor ? "PISO" : "TECHO") +\(String(format: "%.1f", b.delayMs)) MS"
+            let y = pr.point.y + (b.isFloor ? 16 : -22)
+            let text = "\(b.isFloor ? "PISO" : "TECHO")  +\(String(format: "%.1f", b.delayMs)) MS  "
+                + String(format: "%.1f", b.gainDB).replacingOccurrences(of: "-", with: "−") + " DB"
             ctx.draw(Text(text).font(NT.mono(8, .bold)).foregroundColor(b.isFloor ? NT.red : .white),
-                     at: CGPoint(x: pr.point.x, y: pr.point.y + (b.isFloor ? 14 : -12)))
+                     at: CGPoint(x: pr.point.x, y: y))
+            let khz = b.cutoffHz >= 10000 ? String(format: "%.0f", b.cutoffHz / 1000) : String(format: "%.1f", b.cutoffHz / 1000)
+            ctx.draw(Text("\(b.material) · AGUDOS HASTA \(khz) KHZ").font(NT.mono(7)).foregroundColor(NT.dim),
+                     at: CGPoint(x: pr.point.x, y: y + 11))
         }
     }
 

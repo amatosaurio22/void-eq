@@ -281,6 +281,11 @@ export class Map3D {
   bounces(room) {
     const g = roomGeometry(room, this.state.speakers);
     const ceil = room.vaulted ? g.ceilY + 0.6 : g.ceilY;     // mismo plano que usa el DSP
+    const mix = Math.pow(10, room.mixDB / 20) * 2.6;           // misma calibración que el DSP
+    const surf = {
+      PISO: room.carpet ? [0.42, 1400, 'ALFOMBRA'] : [0.7, 11000, 'PISO DURO'],
+      TECHO: room.vaulted ? [0.5, 6000, 'TECHO BOMBÉ'] : [0.6, 8000, 'TECHO PLANO'],
+    };
     const out = [];
     for (const sp of this.state.speakers) {
       if (sp.muted) continue;
@@ -290,8 +295,11 @@ export class Map3D {
         const t = plane / img.y;                             // la recta oyente→imagen corta el plano
         if (!(t > 0 && t < 1)) continue;
         const p = mul(img, t);
-        const d1 = len(sub(p, s)), d2 = len(p), direct = len(s);
-        out.push({ sp, kind, s, p, d1, d2, delayMs: (d1 + d2 - direct) / 343 * 1000 });
+        const d1 = len(sub(p, s)), d2 = len(p), direct = Math.max(0.3, len(s));
+        const [gs, fc, material] = surf[kind];
+        // Nivel del rebote respecto del sonido directo: mezcla × absorción × distancia extra.
+        const gainDB = 20 * Math.log10(mix * gs * direct / Math.max(direct, d1 + d2));
+        out.push({ sp, kind, s, p, d1, d2, delayMs: (d1 + d2 - direct) / 343 * 1000, gainDB, fc, material });
       }
     }
     return out;
@@ -342,8 +350,14 @@ export class Map3D {
       if (b.sp.id !== sel) continue;
       const pr = cam.project(b.p);
       if (!pr) continue;
+      const y = pr.y + (b.kind === 'PISO' ? 16 : -22);
+      ctx.font = 'bold 9px ui-monospace, Menlo, monospace';
       ctx.fillStyle = b.kind === 'PISO' ? 'rgb(215,25,33)' : '#fff';
-      ctx.fillText(`${b.kind} +${b.delayMs.toFixed(1)} MS`, pr.x, pr.y + (b.kind === 'PISO' ? 14 : -12));
+      ctx.fillText(`${b.kind}  +${b.delayMs.toFixed(1)} MS  ${b.gainDB.toFixed(1).replace('-', '−')} DB`, pr.x, y);
+      ctx.font = '8px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = '#8c8c8c';
+      const k = b.fc >= 10000 ? `${(b.fc / 1000).toFixed(0)}` : `${(b.fc / 1000).toFixed(1)}`;
+      ctx.fillText(`${b.material} · AGUDOS HASTA ${k} KHZ`, pr.x, y + 11);
     }
   }
 
