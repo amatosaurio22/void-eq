@@ -1,0 +1,66 @@
+#!/bin/zsh
+# Compila VOID EQ.
+#   ./build.sh            → beta:    build/VOID EQ Beta.app   (local.voideq.beta), no toca /Applications
+#   ./build.sh release    → release: /Applications/VOID EQ.app (local.voideq), una sola copia instalada
+set -e
+cd "$(dirname "$0")"
+
+VARIANT="${1:-beta}"
+case "$VARIANT" in
+  beta)    NAME="VOID EQ Beta"; BUNDLE_ID="local.voideq.beta" ;;
+  release) NAME="VOID EQ";      BUNDLE_ID="local.voideq" ;;
+  *) echo "Uso: ./build.sh [beta|release]" >&2; exit 1 ;;
+esac
+
+swift build -c release
+
+if [ ! -f AppIcon.icns ]; then
+  TMP=$(mktemp -d)
+  swift make_icon.swift "$TMP/icon.png"
+  mkdir -p "$TMP/AppIcon.iconset"
+  for s in 16 32 128 256 512; do
+    sips -z $s $s "$TMP/icon.png" --out "$TMP/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null
+    sips -z $((s*2)) $((s*2)) "$TMP/icon.png" --out "$TMP/AppIcon.iconset/icon_${s}x${s}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$TMP/AppIcon.iconset" -o AppIcon.icns
+  rm -rf "$TMP"
+fi
+
+TRACKER_BIN="${SONY_HEAD_TRACKER_BIN:-$HOME/Downloads/sony-head-tracker-v2.2.0/unzipped/sony-head-tracker-v2.2.0-macos-universal/sony-head-tracker-macos}"
+if [ ! -x "$TRACKER_BIN" ]; then
+  echo "Falta el ejecutable oficial Sony Head Tracker v2.2.0: $TRACKER_BIN" >&2
+  echo "Definí SONY_HEAD_TRACKER_BIN con la ruta al binario universal." >&2
+  exit 1
+fi
+
+APP="build/$NAME.app"
+pkill -f "$APP/Contents/MacOS/VoidEQ" 2>/dev/null && sleep 1 || true
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
+cp .build/release/VoidEQ "$APP/Contents/MacOS/VoidEQ"
+cp Info.plist "$APP/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$APP/Contents/Info.plist"
+plutil -replace CFBundleName -string "$NAME" "$APP/Contents/Info.plist"
+plutil -replace CFBundleDisplayName -string "$NAME" "$APP/Contents/Info.plist"
+cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp THIRD_PARTY_NOTICES.txt "$APP/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+ditto --noextattr --norsrc "$TRACKER_BIN" "$APP/Contents/Helpers/sony-head-tracker-macos"
+chmod 755 "$APP/Contents/Helpers/sony-head-tracker-macos"
+codesign --force -s - -i local.voideq.sony-head-tracker "$APP/Contents/Helpers/sony-head-tracker-macos"
+codesign --force -s - "$APP"
+
+LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+if [ "$VARIANT" = "release" ]; then
+  # Una sola copia instalada: reemplaza la de /Applications y borra sólo la intermedia de release.
+  DEST="/Applications/$NAME.app"
+  pkill -f "$DEST/Contents/MacOS/VoidEQ" 2>/dev/null && sleep 1 || true
+  rm -rf "$DEST"
+  ditto "$APP" "$DEST"
+  "$LSREG" -u "$PWD/$APP" 2>/dev/null || true
+  rm -rf "$APP"
+  "$LSREG" -f "$DEST"
+  echo "OK → $DEST"
+else
+  "$LSREG" -f "$PWD/$APP"
+  echo "OK → $PWD/$APP"
+fi

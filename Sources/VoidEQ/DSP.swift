@@ -1,0 +1,820 @@
+import Foundation
+import CoreAudio
+import os
+
+struct BQ: Equatable {
+    var b0: Float = 1, b1: Float = 0, b2: Float = 0, a1: Float = 0, a2: Float = 0
+}
+
+struct SpatialDSPSource: Equatable {
+    var active = false
+    var lowCutHz: Float = 20
+    var highCutHz: Float = 20000
+    var gain: Float = 1
+    var azimuth: Float = 0
+    var elevation: Float = 0
+    var distanceMeters: Float = 1.2
+    var isTreble = false
+    var channel = 0            // 0 = L+R, 1 = L, 2 = R
+}
+
+private struct PreparedSpatialSource {
+    var active = false
+    var lowCutHz: Float = 20
+    var highCutHz: Float = 20000
+    var lowPass: BQ = BQ()
+    var highPass: BQ = BQ()
+    var gain: Float = 1
+    var azimuth: Float = 0
+    var elevation: Float = 0
+    var distanceMeters: Float = 1.2
+    var isTreble = false
+    var channel = 0
+}
+
+private struct EarFeeds {
+    let left: Float
+    let right: Float
+    let delayLeft: Float
+    let delayRight: Float
+}
+
+private struct VirtualSpeakerMix {
+    let left: EarFeeds
+    let right: EarFeeds
+}
+
+struct DSPParams: Equatable {
+    var gains: [Float] = Array(repeating: 0, count: DSP.bands)
+    var eqOn = true
+    var spatialOn = true
+    var width: Float = 1        // 0 = mono, 1 = normal, 2 = extra ancho
+    var crossfeed: Float = 0    // 0...1
+    var leftAzimuth: Float = -.pi / 6
+    var rightAzimuth: Float = .pi / 6
+    var leftElevation: Float = 0
+    var rightElevation: Float = 0
+    var sceneEnabled = false
+    var sources: [SpatialDSPSource] = []
+    var room = RoomDSPParams()
+}
+
+/// Sala virtual: reflexiones tempranas por fuentes imagen (6 superficies) + cola difusa corta.
+struct RoomDSPParams: Equatable {
+    var enabled = false
+    var halfWidth: Float = 2.5
+    var halfLength: Float = 3
+    var floorY: Float = -1.1
+    var ceilingY: Float = 1.6
+    var vaulted = false
+    var carpet = true
+    var furnished = true
+    var mixDB: Float = -14
+}
+
+private struct RoomTap {
+    var active = false
+    var delay: Float = 0        // muestras respecto del sonido directo
+    var gain: Float = 0
+    var lpA: Float = 0          // coeficiente del pasabajos de absorción (1 polo)
+    var azimuth: Float = 0      // dirección de llegada, fija en el mundo
+    var elevation: Float = 0
+}
+
+/// Procesamiento en tiempo real: EQ de 10 bandas + crossfeed + ancho + rotación por head tracking.
+/// El hilo de audio nunca bloquea: toma parámetros nuevos con trylock.
+final class DSP {
+    static let bands = 10
+    static let freqs: [Double] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+    static let labels = ["31", "62", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"]
+    static let q: Double = 1.41
+    static let maxSpatialSources = 8
+
+    // MARK: Diseño de filtros (RBJ cookbook)
+
+    static func coeffs(band: Int, gain: Double, sr: Double) -> BQ {
+        if abs(gain) < 0.01 { return BQ() }
+        let f = min(freqs[band], sr * 0.45)
+        let A = pow(10, gain / 40)
+        let w0 = 2 * Double.pi * f / sr
+        let cw = cos(w0), sw = sin(w0)
+        var b0, b1, b2, a0, a1, a2: Double
+        if band == 0 || band == bands - 1 {
+            let alpha = sw / 2 * sqrt(2.0)
+            let sA = 2 * sqrt(A) * alpha
+            if band == 0 { // low shelf
+                b0 = A * ((A + 1) - (A - 1) * cw + sA)
+                b1 = 2 * A * ((A - 1) - (A + 1) * cw)
+                b2 = A * ((A + 1) - (A - 1) * cw - sA)
+                a0 = (A + 1) + (A - 1) * cw + sA
+                a1 = -2 * ((A - 1) + (A + 1) * cw)
+                a2 = (A + 1) + (A - 1) * cw - sA
+            } else { // high shelf
+                b0 = A * ((A + 1) + (A - 1) * cw + sA)
+                b1 = -2 * A * ((A - 1) + (A + 1) * cw)
+                b2 = A * ((A + 1) + (A - 1) * cw - sA)
+                a0 = (A + 1) - (A - 1) * cw + sA
+                a1 = 2 * ((A - 1) - (A + 1) * cw)
+                a2 = (A + 1) - (A - 1) * cw - sA
+            }
+        } else { // peaking
+            let alpha = sw / (2 * q)
+            b0 = 1 + alpha * A
+            b1 = -2 * cw
+            b2 = 1 - alpha * A
+            a0 = 1 + alpha / A
+            a1 = -2 * cw
+            a2 = 1 - alpha / A
+        }
+        return BQ(b0: Float(b0 / a0), b1: Float(b1 / a0), b2: Float(b2 / a0),
+                  a1: Float(a1 / a0), a2: Float(a2 / a0))
+    }
+
+    private static func crossoverCoeffs(frequency: Float, sampleRate: Double, highPass: Bool) -> BQ {
+        let rate = sampleRate.isFinite && sampleRate > 0 ? sampleRate : 48000
+        let f = max(20, min(Double(frequency), rate * 0.45))
+        let w0 = 2 * Double.pi * f / rate
+        let c = cos(w0), s = sin(w0), alpha = s / (2 * sqrt(0.5))
+        let invA0 = 1 / (1 + alpha)
+        if highPass {
+            return BQ(b0: Float((1 + c) * 0.5 * invA0), b1: Float(-(1 + c) * invA0),
+                      b2: Float((1 + c) * 0.5 * invA0), a1: Float(-2 * c * invA0),
+                      a2: Float((1 - alpha) * invA0))
+        }
+        return BQ(b0: Float((1 - c) * 0.5 * invA0), b1: Float((1 - c) * invA0),
+                  b2: Float((1 - c) * 0.5 * invA0), a1: Float(-2 * c * invA0),
+                  a2: Float((1 - alpha) * invA0))
+    }
+
+    /// Respuesta total del EQ en dB a la frecuencia f (para dibujar la curva).
+    static func responseDB(gains: [Float], f: Double, sr: Double = 48000) -> Double {
+        var total = 0.0
+        for b in 0..<bands {
+            let gain = gains.indices.contains(b) ? Double(gains[b]) : 0
+            total += filterResponseDB(coeffs(band: b, gain: gain, sr: sr), f: f, sr: sr)
+        }
+        return total
+    }
+
+    private static func filterResponseDB(_ k: BQ, f: Double, sr: Double) -> Double {
+        let w = 2 * Double.pi * min(f, sr * 0.499) / sr
+        let c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w)
+        let nr = Double(k.b0) + Double(k.b1) * c1 + Double(k.b2) * c2
+        let ni = -(Double(k.b1) * s1 + Double(k.b2) * s2)
+        let dr = 1 + Double(k.a1) * c1 + Double(k.a2) * c2
+        let di = -(Double(k.a1) * s1 + Double(k.a2) * s2)
+        let mag2 = (nr * nr + ni * ni) / max(1e-12, dr * dr + di * di)
+        return 10 * log10(max(mag2, 1e-12))
+    }
+
+    static func preamp(for gains: [Float], sr: Double = 48000) -> Float {
+        let rate = sr.isFinite && sr > 0 ? sr : 48000
+        let upperFrequency = max(20, min(20000, rate * 0.49))
+        let filters = (0..<bands).map { band in
+            coeffs(band: band, gain: gains.indices.contains(band) ? Double(gains[band]) : 0, sr: rate)
+        }
+        var peak = 0.0
+        for step in 0...128 {
+            let t = Double(step) / 128
+            let frequency = 20 * pow(upperFrequency / 20, t)
+            let response = filters.reduce(0.0) { $0 + filterResponseDB($1, f: frequency, sr: rate) }
+            peak = max(peak, response)
+        }
+        return -Float(max(0, peak))
+    }
+
+    // MARK: Estado compartido
+
+    private let lock: UnsafeMutablePointer<os_unfair_lock>
+    private let pend: UnsafeMutablePointer<BQ>
+    private let cur: UnsafeMutablePointer<BQ>
+    private let z: UnsafeMutablePointer<Float>
+    private let spatialPend: UnsafeMutablePointer<PreparedSpatialSource>
+    private let spatialCur: UnsafeMutablePointer<PreparedSpatialSource>
+    private let spatialState: UnsafeMutablePointer<Float>
+    private let spatialMix0: UnsafeMutablePointer<EarFeeds>
+    private let spatialMix1: UnsafeMutablePointer<EarFeeds>
+    private let spatialDelayLeft: UnsafeMutablePointer<Float>
+    private let spatialDelayRight: UnsafeMutablePointer<Float>
+    private var spatialDelayWrite = Array(repeating: 0, count: DSP.maxSpatialSources)
+    private let spatialDelaySize = 128
+
+    // Sala
+    static let roomTapsPerSource = 8           // piso, techo, 4 paredes + 2 micro-rebotes de techo bombé
+    private static let roomRingSize = 8192
+    private static let fdnSize = 8192
+    private let roomTapPend: UnsafeMutablePointer<RoomTap>
+    private let roomTapCur: UnsafeMutablePointer<RoomTap>
+    private let roomMix0: UnsafeMutablePointer<EarFeeds>
+    private let roomMix1: UnsafeMutablePointer<EarFeeds>
+    private let roomLP: UnsafeMutablePointer<Float>
+    private let roomRing: UnsafeMutablePointer<Float>
+    private let roomScratch: UnsafeMutablePointer<Float>
+    private var roomWrite = 0
+    private let fdnLines: UnsafeMutablePointer<Float>
+    private var fdnWrite = 0
+    private var fdnDelay = (0, 0, 0, 0), pFdnDelay = (1, 1, 1, 1)
+    private var fdnG = SIMD4<Float>(repeating: 0), pFdnG = SIMD4<Float>(repeating: 0)
+    private var fdnZ = SIMD4<Float>(repeating: 0)
+    private var fdnA: Float = 0.5, pFdnA: Float = 0.5
+    private var tailGain: Float = 0, pTailGain: Float = 0
+    private var roomOn = false, pRoomOn = false
+    private var pPre: Float = 1, pWidth: Float = 1, pCross: Float = 0
+    private var pHead: Float = 0, pHeadPitch: Float = 0, pHeadRoll: Float = 0
+    private var pLeftAzimuth: Float = -.pi / 6, pRightAzimuth: Float = .pi / 6
+    private var pLeftElevation: Float = 0, pRightElevation: Float = 0
+    private var pSceneEnabled = false
+    private var pEQ = true, pSpatial = true, dirty = true, pReset = false, pSpatialReset = false
+
+    // solo hilo de audio
+    private var pre: Float = 1, width: Float = 1, cross: Float = 0
+    private var eqOn = true, spatialOn = true
+    private var headTarget: Float = 0, headCur: Float = 0
+    private var pitchTarget: Float = 0, pitchCur: Float = 0
+    private var rollTarget: Float = 0, rollCur: Float = 0
+    private var leftAzimuth: Float = -.pi / 6, rightAzimuth: Float = .pi / 6
+    private var leftElevation: Float = 0, rightElevation: Float = 0
+    private var sceneEnabled = false
+    private var lpL: Float = 0, lpR: Float = 0
+    private let ringSize = 1024
+    private var mask: Int { ringSize - 1 }
+    private let cfL: UnsafeMutablePointer<Float>, cfR: UnsafeMutablePointer<Float>
+    private let rgL: UnsafeMutablePointer<Float>, rgR: UnsafeMutablePointer<Float>
+    private var w = 0
+
+    private(set) var sampleRate: Double = 48000
+    private var params = DSPParams()
+    private var preampDB: Float = 0
+    private var preampSampleRate: Double = 48000
+    private var meterIn: Float = 0
+    private var meterOut: Float = 0
+
+    /// Buffers de entrada del dispositivo de salida que hay que saltear (los del tap vienen después).
+    var skipInputBuffers = 0
+
+    func outputLevel() -> Float {
+        os_unfair_lock_lock(lock)
+        defer { os_unfair_lock_unlock(lock) }
+        return meterOut
+    }
+
+    init() {
+        lock = .allocate(capacity: 1); lock.initialize(to: os_unfair_lock())
+        pend = .allocate(capacity: DSP.bands); pend.initialize(repeating: BQ(), count: DSP.bands)
+        cur = .allocate(capacity: DSP.bands); cur.initialize(repeating: BQ(), count: DSP.bands)
+        z = .allocate(capacity: DSP.bands * 4); z.initialize(repeating: 0, count: DSP.bands * 4)
+        spatialPend = .allocate(capacity: DSP.maxSpatialSources)
+        spatialPend.initialize(repeating: PreparedSpatialSource(), count: DSP.maxSpatialSources)
+        spatialCur = .allocate(capacity: DSP.maxSpatialSources)
+        spatialCur.initialize(repeating: PreparedSpatialSource(), count: DSP.maxSpatialSources)
+        spatialState = .allocate(capacity: DSP.maxSpatialSources * 8)
+        spatialState.initialize(repeating: 0, count: DSP.maxSpatialSources * 8)
+        spatialMix0 = .allocate(capacity: DSP.maxSpatialSources)
+        spatialMix0.initialize(repeating: EarFeeds(left: 0.707, right: 0.707, delayLeft: 0, delayRight: 0), count: DSP.maxSpatialSources)
+        spatialMix1 = .allocate(capacity: DSP.maxSpatialSources)
+        spatialMix1.initialize(repeating: EarFeeds(left: 0.707, right: 0.707, delayLeft: 0, delayRight: 0), count: DSP.maxSpatialSources)
+        spatialDelayLeft = .allocate(capacity: DSP.maxSpatialSources * spatialDelaySize)
+        spatialDelayLeft.initialize(repeating: 0, count: DSP.maxSpatialSources * spatialDelaySize)
+        spatialDelayRight = .allocate(capacity: DSP.maxSpatialSources * spatialDelaySize)
+        spatialDelayRight.initialize(repeating: 0, count: DSP.maxSpatialSources * spatialDelaySize)
+        let taps = DSP.maxSpatialSources * DSP.roomTapsPerSource
+        roomTapPend = .allocate(capacity: taps); roomTapPend.initialize(repeating: RoomTap(), count: taps)
+        roomTapCur = .allocate(capacity: taps); roomTapCur.initialize(repeating: RoomTap(), count: taps)
+        let quiet = EarFeeds(left: 0, right: 0, delayLeft: 0, delayRight: 0)
+        roomMix0 = .allocate(capacity: taps); roomMix0.initialize(repeating: quiet, count: taps)
+        roomMix1 = .allocate(capacity: taps); roomMix1.initialize(repeating: quiet, count: taps)
+        roomLP = .allocate(capacity: taps * 2); roomLP.initialize(repeating: 0, count: taps * 2)
+        roomRing = .allocate(capacity: DSP.maxSpatialSources * DSP.roomRingSize)
+        roomRing.initialize(repeating: 0, count: DSP.maxSpatialSources * DSP.roomRingSize)
+        roomScratch = .allocate(capacity: DSP.maxSpatialSources)
+        roomScratch.initialize(repeating: 0, count: DSP.maxSpatialSources)
+        fdnLines = .allocate(capacity: 4 * DSP.fdnSize); fdnLines.initialize(repeating: 0, count: 4 * DSP.fdnSize)
+        cfL = .allocate(capacity: ringSize); cfL.initialize(repeating: 0, count: ringSize)
+        cfR = .allocate(capacity: ringSize); cfR.initialize(repeating: 0, count: ringSize)
+        rgL = .allocate(capacity: ringSize); rgL.initialize(repeating: 0, count: ringSize)
+        rgR = .allocate(capacity: ringSize); rgR.initialize(repeating: 0, count: ringSize)
+    }
+
+    func setSampleRate(_ sr: Double) {
+        sampleRate = sr > 0 ? sr : 48000
+        apply(params, reset: true)
+    }
+
+    func apply(_ p: DSPParams, reset: Bool = false) {
+        let resetSpatial = p.sceneEnabled != params.sceneEnabled || p.sources != params.sources
+        if p.gains != params.gains || p.eqOn != params.eqOn || preampSampleRate != sampleRate {
+            preampDB = p.eqOn ? DSP.preamp(for: p.gains, sr: sampleRate) : 0
+            preampSampleRate = sampleRate
+        }
+        params = p
+        var tmp = [BQ]()
+        for b in 0..<DSP.bands {
+            let gain = p.gains.indices.contains(b) ? Double(p.gains[b]) : 0
+            tmp.append(DSP.coeffs(band: b, gain: gain, sr: sampleRate))
+        }
+        var sourceTmp = Array(repeating: PreparedSpatialSource(), count: DSP.maxSpatialSources)
+        for i in 0..<min(p.sources.count, DSP.maxSpatialSources) {
+            let source = p.sources[i]
+            let low = max(20, min(source.lowCutHz, Float(sampleRate * 0.45)))
+            let high = max(low + 1, min(source.highCutHz, Float(sampleRate * 0.45)))
+            sourceTmp[i] = PreparedSpatialSource(
+                active: source.active,
+                lowCutHz: low,
+                highCutHz: high,
+                lowPass: Self.crossoverCoeffs(frequency: high, sampleRate: sampleRate, highPass: false),
+                highPass: Self.crossoverCoeffs(frequency: low, sampleRate: sampleRate, highPass: true),
+                gain: (source.gain.isFinite ? max(0, min(4, source.gain)) : 1)
+                    * min(1, 1.2 / (source.distanceMeters.isFinite ? max(0.5, min(3, source.distanceMeters)) : 1.2)),
+                azimuth: source.azimuth.isFinite ? max(-Float.pi, min(Float.pi, source.azimuth)) : 0,
+                elevation: source.elevation.isFinite ? max(-Float.pi / 3, min(Float.pi / 3, source.elevation)) : 0,
+                distanceMeters: source.distanceMeters.isFinite ? max(0.5, min(3, source.distanceMeters)) : 1.2,
+                isTreble: source.isTreble,
+                channel: max(0, min(2, source.channel))
+            )
+        }
+        // Normaliza la energía: varias fuentes que reproducen el mismo canal y banda se suman.
+        // Se pondera cada fuente por la fracción del espectro (en octavas) que cubre.
+        var energyL: Float = 0, energyR: Float = 0
+        let fullOctaves = log2f(20000 / 20)
+        for src in sourceTmp where src.active {
+            let fraction = log2f(src.highCutHz / src.lowCutHz) / fullOctaves
+            let e = src.gain * src.gain * fraction
+            if src.channel != 2 { energyL += src.channel == 0 ? e * 0.5 : e }
+            if src.channel != 1 { energyR += src.channel == 0 ? e * 0.5 : e }
+        }
+        let norm = 1 / sqrtf(max(1, max(energyL, energyR)))
+        for i in 0..<sourceTmp.count { sourceTmp[i].gain *= norm }
+        let room = DSP.prepareRoom(p.room, sources: sourceTmp, width: p.spatialOn ? p.width : 1,
+                                   sampleRate: sampleRate)
+        os_unfair_lock_lock(lock)
+        for b in 0..<DSP.bands { pend[b] = tmp[b] }
+        for i in 0..<DSP.maxSpatialSources { spatialPend[i] = sourceTmp[i] }
+        pPre = powf(10, preampDB / 20)
+        pEQ = p.eqOn
+        pSpatial = p.spatialOn
+        pWidth = p.spatialOn ? p.width : 1
+        pCross = p.spatialOn ? p.crossfeed : 0
+        pLeftAzimuth = p.leftAzimuth.isFinite ? max(-Float.pi, min(Float.pi, p.leftAzimuth)) : -.pi / 6
+        pRightAzimuth = p.rightAzimuth.isFinite ? max(-Float.pi, min(Float.pi, p.rightAzimuth)) : .pi / 6
+        pLeftElevation = p.leftElevation.isFinite ? max(-Float.pi / 3, min(Float.pi / 3, p.leftElevation)) : 0
+        pRightElevation = p.rightElevation.isFinite ? max(-Float.pi / 3, min(Float.pi / 3, p.rightElevation)) : 0
+        pSceneEnabled = p.sceneEnabled
+        for i in 0..<room.taps.count { roomTapPend[i] = room.taps[i] }
+        pRoomOn = p.sceneEnabled && p.room.enabled
+        pFdnDelay = room.fdnDelay; pFdnG = room.fdnG; pFdnA = room.fdnA; pTailGain = room.tailGain
+        if reset { pReset = true }
+        if resetSpatial { pSpatialReset = true }
+        dirty = true
+        os_unfair_lock_unlock(lock)
+    }
+
+    /// Calcula las reflexiones tempranas de cada fuente con el método de fuentes imagen.
+    /// Se ejecuta fuera del hilo de audio, sólo cuando cambia la escena o la sala.
+    private static func prepareRoom(_ room: RoomDSPParams, sources: [PreparedSpatialSource], width: Float,
+                                    sampleRate: Double)
+        -> (taps: [RoomTap], fdnDelay: (Int, Int, Int, Int), fdnG: SIMD4<Float>, fdnA: Float, tailGain: Float) {
+        let sr = Float(sampleRate > 0 ? sampleRate : 48000)
+        var taps = Array(repeating: RoomTap(), count: maxSpatialSources * roomTapsPerSource)
+        // mixDB es el nivel total aproximado de las reflexiones respecto del directo: las superficies
+        // ya absorben entre 3 y 8 dB, así que se compensa para que -14 dB suene a -14 dB.
+        let mix = powf(10, room.mixDB / 20) * 2.6
+        let c: Float = 343
+        let W = max(1, room.halfWidth), L = max(1, room.halfLength)
+        let floorY = min(-0.3, room.floorY), ceilY = max(0.4, room.ceilingY)
+        func lpA(_ fc: Float) -> Float { expf(-2 * .pi * min(fc, sr * 0.45) / sr) }
+        let maxDelay = Float(roomRingSize - 8)
+
+        for (i, src) in sources.enumerated() where src.active && i < maxSpatialSources {
+            let az = max(-Float.pi, min(Float.pi, src.azimuth * width))
+            let el = src.elevation, d = src.distanceMeters
+            var sx = d * sinf(az) * cosf(el), sy = d * sinf(el), sz = -d * cosf(az) * cosf(el)
+            sx = max(-W + 0.05, min(W - 0.05, sx))
+            sz = max(-L + 0.05, min(L - 0.05, sz))
+            sy = max(floorY + 0.05, min(ceilY - 0.05, sy))
+            let direct = max(0.3, sqrtf(sx * sx + sy * sy + sz * sz))
+
+            // (imagen, ganancia de la superficie, corte de absorción, demora extra en s, desvío de azimut)
+            let ceilingPlane = room.vaulted ? ceilY + 0.6 : ceilY
+            let wallGain: Float = 0.62, wallFc: Float = 9000
+            let sideGain = room.furnished ? wallGain * 0.63 : wallGain       // −4 dB con muebles
+            let sideFc: Float = room.furnished ? 3500 : wallFc
+            let ceilGain: Float = room.vaulted ? 0.5 : 0.6, ceilFc: Float = room.vaulted ? 6000 : 8000
+            var images: [(x: Float, y: Float, z: Float, g: Float, fc: Float, extra: Float, dAz: Float)] = [
+                (sx, 2 * floorY - sy, sz, room.carpet ? 0.42 : 0.7, room.carpet ? 1400 : 11000, 0, 0),  // piso
+                (sx, 2 * ceilingPlane - sy, sz, ceilGain, ceilFc, 0, 0),                                 // techo
+                (-2 * W - sx, sy, sz, sideGain, sideFc, 0, 0),                                           // pared izq
+                (2 * W - sx, sy, sz, sideGain, sideFc, 0, 0),                                            // pared der
+                (sx, sy, -2 * L - sz, room.furnished ? wallGain * 0.89 : wallGain, room.furnished ? 6000 : wallFc, 0, 0), // frente
+                (sx, sy, 2 * L - sz, sideGain, sideFc, 0, 0),                                            // atrás
+            ]
+            if room.vaulted {
+                // Techo bombé: el rebote se reparte en micro-rebotes escalonados y abiertos en L/R,
+                // en vez de un foco único (que en la realidad colorea mucho).
+                images.append((sx, 2 * ceilingPlane - sy, sz, ceilGain * 0.6, 5000, 0.0023, 0.44))
+                images.append((sx, 2 * ceilingPlane - sy, sz, ceilGain * 0.4, 4000, 0.0047, -0.44))
+            }
+            for (k, im) in images.enumerated() where k < roomTapsPerSource {
+                let dist = sqrtf(im.x * im.x + im.y * im.y + im.z * im.z)
+                let delay = min(maxDelay, max(1, ((dist - direct) / c + im.extra) * sr))
+                taps[i * roomTapsPerSource + k] = RoomTap(
+                    active: true, delay: delay,
+                    gain: mix * im.g * direct / max(direct, dist),
+                    lpA: lpA(im.fc),
+                    azimuth: atan2f(im.x, -im.z) + im.dAz,
+                    elevation: asinf(max(-1, min(1, im.y / max(0.001, dist)))))
+            }
+        }
+
+        // Cola difusa: FDN de 4 líneas (Householder) con RT60 según la sala.
+        let area = (2 * W) * (2 * L)
+        var rt60: Float = 0.42 + 0.09 * (ceilY - floorY - 2.7)
+        if room.vaulted { rt60 += 0.12 }
+        if room.carpet { rt60 -= 0.08 }
+        if room.furnished { rt60 -= 0.14 }
+        rt60 += (area / 30 - 1) * 0.1
+        rt60 = max(0.18, min(1.0, rt60))
+        let scale = sqrtf(max(0.6, area / 30))
+        let baseMs: [Float] = [29.7, 37.1, 41.1, 43.7]
+        let delays = baseMs.map { min(Float(fdnSize - 8), max(64, $0 * scale * sr / 1000)) }
+        let g = SIMD4<Float>(delays.map { powf(10, -3 * $0 / (rt60 * sr)) })
+        let damp: Float = (room.furnished ? 3500 : 6000) * (room.carpet ? 0.8 : 1)
+        return (taps, (Int(delays[0]), Int(delays[1]), Int(delays[2]), Int(delays[3])), g, lpA(damp), mix * 0.35)
+    }
+
+    /// Orientación de cabeza en radianes; cero mira al frente.
+    func setHead(_ yaw: Float, pitch: Float = 0, roll: Float = 0) {
+        os_unfair_lock_lock(lock)
+        pHead = yaw.isFinite ? max(-Float.pi, min(Float.pi, yaw)) : 0
+        pHeadPitch = pitch.isFinite ? max(-Float.pi / 2, min(Float.pi / 2, pitch)) : 0
+        pHeadRoll = roll.isFinite ? max(-Float.pi, min(Float.pi, roll)) : 0
+        os_unfair_lock_unlock(lock)
+    }
+
+    private func virtualSpeakerMix(yaw: Float, pitch: Float, roll: Float,
+                                   leftAzimuth: Float, rightAzimuth: Float,
+                                   leftElevation: Float, rightElevation: Float,
+                                   width: Float, maxITD: Float) -> VirtualSpeakerMix {
+        func feeds(_ azimuth: Float, _ elevation: Float) -> EarFeeds {
+            let local = SpatialMath.localAngles(azimuth: azimuth, elevation: elevation,
+                                                yaw: yaw, pitch: pitch, roll: roll)
+            let pan = sinf(local.azimuth)
+            return EarFeeds(left: sqrtf(max(0, (1 - pan) * 0.5)),
+                            right: sqrtf(max(0, (1 + pan) * 0.5)),
+                            delayLeft: max(0, pan) * maxITD,
+                            delayRight: max(0, -pan) * maxITD)
+        }
+
+        let left = feeds(leftAzimuth * width, leftElevation)
+        let right = feeds(rightAzimuth * width, rightElevation)
+        let sumLeft = max(0.001, left.left + right.left)
+        let sumRight = max(0.001, left.right + right.right)
+        return VirtualSpeakerMix(
+            left: EarFeeds(left: left.left / sumLeft, right: left.right / sumRight,
+                           delayLeft: left.delayLeft, delayRight: left.delayRight),
+            right: EarFeeds(left: right.left / sumLeft, right: right.right / sumRight,
+                            delayLeft: right.delayLeft, delayRight: right.delayRight)
+        )
+    }
+
+    private func spatialSourceMix(_ source: PreparedSpatialSource,
+                                  yaw: Float, pitch: Float, roll: Float,
+                                  width: Float, maxITD: Float) -> EarFeeds {
+        let azimuth = max(-Float.pi, min(Float.pi, source.azimuth * width))
+        let local = SpatialMath.localAngles(azimuth: azimuth, elevation: source.elevation,
+                                            yaw: yaw, pitch: pitch, roll: roll)
+        let pan = sinf(local.azimuth)
+        let heightCue: Float = source.isTreble ? 1 + 0.18 * sinf(local.elevation) : 1
+        return EarFeeds(left: sqrtf(max(0, (1 - pan) * 0.5)) * heightCue,
+                        right: sqrtf(max(0, (1 + pan) * 0.5)) * heightCue,
+                        delayLeft: max(0, pan) * maxITD,
+                        delayRight: max(0, -pan) * maxITD)
+    }
+
+    @inline(__always) private func readSpatialDelay(_ buffer: UnsafeMutablePointer<Float>,
+                                                     base: Int, write: Int, delay: Float) -> Float {
+        let bounded = max(0, min(Float(spatialDelaySize - 2), delay))
+        let whole = Int(bounded)
+        let fraction = bounded - Float(whole)
+        var a = write - whole
+        if a < 0 { a += spatialDelaySize }
+        var b = a - 1
+        if b < 0 { b += spatialDelaySize }
+        let sample = buffer[base + a]
+        return sample + (buffer[base + b] - sample) * fraction
+    }
+
+    @inline(__always) private func runSpatialBiquad(_ input: Float, _ c: BQ,
+                                                     _ stateOffset: Int) -> Float {
+        let y = c.b0 * input + spatialState[stateOffset]
+        spatialState[stateOffset] = c.b1 * input - c.a1 * y + spatialState[stateOffset + 1]
+        spatialState[stateOffset + 1] = c.b2 * input - c.a2 * y
+        return y
+    }
+
+    /// Reflexiones tempranas + cola difusa de una muestra (hilo de audio, sin reservar memoria).
+    @inline(__always) private func processRoom(_ t: Float) -> (Float, Float) {
+        let ringSize = DSP.roomRingSize, ringMask = ringSize - 1
+        let w = roomWrite
+        var tailIn: Float = 0
+        for si in 0..<DSP.maxSpatialSources {
+            let x = roomScratch[si]
+            roomRing[si * ringSize + w] = x
+            tailIn += x
+        }
+        @inline(__always) func read(_ base: Int, _ delay: Float) -> Float {
+            let d = Int(delay)
+            let frac = delay - Float(d)
+            let a = roomRing[base + ((w - d) & ringMask)]
+            let b = roomRing[base + ((w - d - 1) & ringMask)]
+            return a + (b - a) * frac
+        }
+        var outL: Float = 0, outR: Float = 0
+        for tap in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) {
+            let rt = roomTapCur[tap]
+            guard rt.active else { continue }
+            let base = (tap / DSP.roomTapsPerSource) * ringSize
+            let m0 = roomMix0[tap], m1 = roomMix1[tap]
+            let xl = read(base, rt.delay + m0.delayLeft + (m1.delayLeft - m0.delayLeft) * t)
+            let xr = read(base, rt.delay + m0.delayRight + (m1.delayRight - m0.delayRight) * t)
+            let k = 1 - rt.lpA
+            roomLP[tap * 2] += k * (xl - roomLP[tap * 2])
+            roomLP[tap * 2 + 1] += k * (xr - roomLP[tap * 2 + 1])
+            outL += roomLP[tap * 2] * rt.gain * (m0.left + (m1.left - m0.left) * t)
+            outR += roomLP[tap * 2 + 1] * rt.gain * (m0.right + (m1.right - m0.right) * t)
+        }
+        roomWrite = (w + 1) & ringMask
+
+        // FDN 4×4 con matriz de Householder y amortiguación de agudos por línea.
+        let fs = DSP.fdnSize, fMask = fs - 1, fw = fdnWrite
+        var o = SIMD4<Float>(fdnLines[(fw - fdnDelay.0) & fMask],
+                             fdnLines[fs + ((fw - fdnDelay.1) & fMask)],
+                             fdnLines[2 * fs + ((fw - fdnDelay.2) & fMask)],
+                             fdnLines[3 * fs + ((fw - fdnDelay.3) & fMask)])
+        fdnZ += (1 - fdnA) * (o - fdnZ)
+        o = fdnZ
+        let half = (o[0] + o[1] + o[2] + o[3]) * 0.5
+        let input = tailIn * 0.5
+        let fb = (o - SIMD4<Float>(repeating: half)) * fdnG
+        fdnLines[fw] = input + fb[0]
+        fdnLines[fs + fw] = -input + fb[1]
+        fdnLines[2 * fs + fw] = input + fb[2]
+        fdnLines[3 * fs + fw] = -input + fb[3]
+        fdnWrite = (fw + 1) & fMask
+        outL += (o[0] + o[2]) * tailGain
+        outR += (o[1] + o[3]) * tailGain
+        return (outL, outR)
+    }
+
+    @inline(__always) private func softClip(_ x: Float) -> Float {
+        let a = abs(x)
+        if a <= 0.85 { return x }
+        let y = 0.85 + 0.15 * tanhf((a - 0.85) / 0.15)
+        return x < 0 ? -y : y
+    }
+
+    @inline(__always) private func readFrac(_ buf: UnsafeMutablePointer<Float>, _ delay: Float) -> Float {
+        let d = Int(delay)
+        let frac = delay - Float(d)
+        let a = buf[(w - d) & mask]
+        let b = buf[(w - d - 1) & mask]
+        return a + (b - a) * frac
+    }
+
+    // MARK: Hilo de audio
+
+    func process(_ input: UnsafePointer<AudioBufferList>, _ output: UnsafeMutablePointer<AudioBufferList>) {
+        let outs = UnsafeMutableAudioBufferListPointer(output)
+        for b in outs { if let d = b.mData { memset(d, 0, Int(b.mDataByteSize)) } }
+        guard outs.count > 0 else { return }
+
+        if os_unfair_lock_trylock(lock) {
+            if dirty {
+                for b in 0..<DSP.bands { cur[b] = pend[b] }
+                for i in 0..<DSP.maxSpatialSources { spatialCur[i] = spatialPend[i] }
+                pre = pPre; width = pWidth; cross = pCross; eqOn = pEQ; spatialOn = pSpatial
+                sceneEnabled = pSceneEnabled
+                for i in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) { roomTapCur[i] = roomTapPend[i] }
+                if !roomOn && pRoomOn {
+                    for i in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource * 2) { roomLP[i] = 0 }
+                    for i in 0..<(4 * DSP.fdnSize) { fdnLines[i] = 0 }
+                    fdnZ = SIMD4<Float>(repeating: 0)
+                }
+                roomOn = pRoomOn
+                fdnDelay = pFdnDelay; fdnG = pFdnG; fdnA = pFdnA; tailGain = pTailGain
+                if pReset {
+                    for i in 0..<(DSP.bands * 4) { z[i] = 0 }
+                    pReset = false
+                }
+                if pSpatialReset {
+                    for i in 0..<(DSP.maxSpatialSources * 8) { spatialState[i] = 0 }
+                    for i in 0..<(DSP.maxSpatialSources * spatialDelaySize) {
+                        spatialDelayLeft[i] = 0
+                        spatialDelayRight[i] = 0
+                    }
+                    for i in 0..<DSP.maxSpatialSources { spatialDelayWrite[i] = 0 }
+                    pSpatialReset = false
+                }
+                dirty = false
+            }
+            headTarget = spatialOn ? pHead : 0
+            pitchTarget = spatialOn ? pHeadPitch : 0
+            rollTarget = spatialOn ? pHeadRoll : 0
+            leftAzimuth = pLeftAzimuth; rightAzimuth = pRightAzimuth
+            leftElevation = pLeftElevation; rightElevation = pRightElevation
+            os_unfair_lock_unlock(lock)
+        }
+
+        let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        let s = skipInputBuffers
+        guard ins.count > s, let in0 = ins[s].mData?.assumingMemoryBound(to: Float.self) else { return }
+        let inCh = Int(max(1, ins[s].mNumberChannels))
+        var inFrames = Int(ins[s].mDataByteSize) / (4 * inCh)
+        let lIn = in0
+        var rIn = in0
+        let inStride = inCh
+        if inCh >= 2 {
+            rIn = in0 + 1
+        } else if ins.count > s + 1, let in1 = ins[s + 1].mData?.assumingMemoryBound(to: Float.self) {
+            rIn = in1
+            inFrames = min(inFrames, Int(ins[s + 1].mDataByteSize) / 4)
+        }
+
+        guard let o0 = outs[0].mData?.assumingMemoryBound(to: Float.self) else { return }
+        let outCh = Int(max(1, outs[0].mNumberChannels))
+        var outFrames = Int(outs[0].mDataByteSize) / (4 * outCh)
+        let lOut = o0
+        var rOut: UnsafeMutablePointer<Float>? = nil
+        let outStride = outCh
+        if outCh >= 2 {
+            rOut = o0 + 1
+        } else if outs.count > 1, let o1 = outs[1].mData?.assumingMemoryBound(to: Float.self) {
+            rOut = o1
+            outFrames = min(outFrames, Int(outs[1].mDataByteSize) / 4)
+        }
+
+        let n = min(inFrames, outFrames)
+        guard n > 0 else { return }
+
+        let sr = Float(sampleRate)
+        let cfA = 1 - expf(-2 * Float.pi * 700 / sr)
+        let cfDelay = max(1, Int(0.0003 * sr))
+        let maxITD = 0.00065 * sr
+
+        // Los dos canales pasan a ser parlantes virtuales fijos en el espacio.
+        let h0 = headCur
+        let k = min(1, Float(n) / (0.06 * sr))
+        let h1 = h0 + (headTarget - h0) * k
+        headCur = h1
+        let p0 = pitchCur
+        let p1 = p0 + (pitchTarget - p0) * k
+        pitchCur = p1
+        let r0 = rollCur
+        let r1 = r0 + (rollTarget - r0) * k
+        rollCur = r1
+        let speakerWidth = max(0, min(2, width))
+        let mix0 = virtualSpeakerMix(yaw: h0, pitch: p0, roll: r0,
+                                     leftAzimuth: leftAzimuth, rightAzimuth: rightAzimuth,
+                                     leftElevation: leftElevation, rightElevation: rightElevation,
+                                     width: speakerWidth, maxITD: maxITD)
+        let mix1 = virtualSpeakerMix(yaw: h1, pitch: p1, roll: r1,
+                                     leftAzimuth: leftAzimuth, rightAzimuth: rightAzimuth,
+                                     leftElevation: leftElevation, rightElevation: rightElevation,
+                                     width: speakerWidth, maxITD: maxITD)
+        for sourceIndex in 0..<DSP.maxSpatialSources {
+            let source = spatialCur[sourceIndex]
+            if source.active {
+                spatialMix0[sourceIndex] = spatialSourceMix(source, yaw: h0, pitch: p0, roll: r0,
+                                                            width: speakerWidth, maxITD: maxITD)
+                spatialMix1[sourceIndex] = spatialSourceMix(source, yaw: h1, pitch: p1, roll: r1,
+                                                            width: speakerWidth, maxITD: maxITD)
+            }
+        }
+        if sceneEnabled && roomOn {
+            for tap in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) {
+                let rt = roomTapCur[tap]
+                guard rt.active else { continue }
+                let probe = PreparedSpatialSource(active: true, azimuth: rt.azimuth, elevation: rt.elevation)
+                roomMix0[tap] = spatialSourceMix(probe, yaw: h0, pitch: p0, roll: r0, width: 1, maxITD: maxITD)
+                roomMix1[tap] = spatialSourceMix(probe, yaw: h1, pitch: p1, roll: r1, width: 1, maxITD: maxITD)
+            }
+        }
+        let invN = 1 / Float(n)
+
+        var peakIn: Float = 0, peakOut: Float = 0
+        for i in 0..<n {
+            var l = lIn[i * inStride]
+            var r = rIn[i * inStride]
+            peakIn = max(peakIn, max(abs(l), abs(r)))
+            l *= pre; r *= pre
+
+            if eqOn {
+                for b in 0..<DSP.bands {
+                    let c = cur[b]
+                    let zi = b * 4
+                    let yl = c.b0 * l + z[zi]
+                    z[zi] = c.b1 * l - c.a1 * yl + z[zi + 1]
+                    z[zi + 1] = c.b2 * l - c.a2 * yl
+                    l = yl
+                    let yr = c.b0 * r + z[zi + 2]
+                    z[zi + 2] = c.b1 * r - c.a1 * yr + z[zi + 3]
+                    z[zi + 3] = c.b2 * r - c.a2 * yr
+                    r = yr
+                }
+            }
+
+            if spatialOn {
+                // crossfeed: el oído opuesto recibe una versión filtrada y retrasada (como parlantes)
+                lpL += cfA * (l - lpL); lpR += cfA * (r - lpR)
+                cfL[w] = lpL; cfR[w] = lpR
+                if cross > 0.001 {
+                    let rd = (w - cfDelay) & mask
+                    let norm = 1 / (1 + cross * 0.5)
+                    let nl = (l + cross * cfR[rd]) * norm
+                    let nr = (r + cross * cfL[rd]) * norm
+                    l = nl; r = nr
+                }
+                // ancho estéreo (mid/side)
+                let m = (l + r) * 0.5
+                let sd = (l - r) * 0.5 * width
+                l = m + sd; r = m - sd
+                let t = Float(i) * invN
+                // Mantener caliente el anillo también en modo escena, para que
+                // volver al renderer estéreo no lea muestras viejas.
+                rgL[w] = l; rgR[w] = r
+                if sceneEnabled {
+                    let mono = (l + r) * 0.5
+                    let inL = l, inR = r
+                    var sceneL: Float = 0
+                    var sceneR: Float = 0
+                    for sourceIndex in 0..<DSP.maxSpatialSources {
+                        let source = spatialCur[sourceIndex]
+                        roomScratch[sourceIndex] = 0
+                        guard source.active else { continue }
+                        let stateOffset = sourceIndex * 8
+                        var band = source.channel == 1 ? inL : (source.channel == 2 ? inR : mono)
+                        if source.lowCutHz > 20.5 {
+                            band = runSpatialBiquad(band, source.highPass, stateOffset)
+                            band = runSpatialBiquad(band, source.highPass, stateOffset + 2)
+                        }
+                        if source.highCutHz < sr * 0.44 {
+                            band = runSpatialBiquad(band, source.lowPass, stateOffset + 4)
+                            band = runSpatialBiquad(band, source.lowPass, stateOffset + 6)
+                        }
+                        let startMix = spatialMix0[sourceIndex]
+                        let targetMix = spatialMix1[sourceIndex]
+                        let leftGain = startMix.left + (targetMix.left - startMix.left) * t
+                        let rightGain = startMix.right + (targetMix.right - startMix.right) * t
+                        let leftDelay = startMix.delayLeft + (targetMix.delayLeft - startMix.delayLeft) * t
+                        let rightDelay = startMix.delayRight + (targetMix.delayRight - startMix.delayRight) * t
+                        let write = spatialDelayWrite[sourceIndex]
+                        let delayBase = sourceIndex * spatialDelaySize
+                        spatialDelayLeft[delayBase + write] = band
+                        spatialDelayRight[delayBase + write] = band
+                        let delayedLeft = readSpatialDelay(spatialDelayLeft, base: delayBase,
+                                                           write: write, delay: leftDelay)
+                        let delayedRight = readSpatialDelay(spatialDelayRight, base: delayBase,
+                                                            write: write, delay: rightDelay)
+                        spatialDelayWrite[sourceIndex] = (write + 1) % spatialDelaySize
+                        sceneL += delayedLeft * source.gain * leftGain
+                        sceneR += delayedRight * source.gain * rightGain
+                        roomScratch[sourceIndex] = band * source.gain
+                    }
+                    if roomOn {
+                        let (roomL, roomR) = processRoom(t)
+                        sceneL += roomL
+                        sceneR += roomR
+                    }
+                    l = sceneL
+                    r = sceneR
+                } else {
+                    // Simula los parlantes estéreo existentes con nivel y demora interaural.
+                    let leftSpeaker = readFrac(rgL, mix0.left.delayLeft + (mix1.left.delayLeft - mix0.left.delayLeft) * t)
+                    let leftSpeakerFar = readFrac(rgL, mix0.left.delayRight + (mix1.left.delayRight - mix0.left.delayRight) * t)
+                    let rightSpeaker = readFrac(rgR, mix0.right.delayLeft + (mix1.right.delayLeft - mix0.right.delayLeft) * t)
+                    let rightSpeakerFar = readFrac(rgR, mix0.right.delayRight + (mix1.right.delayRight - mix0.right.delayRight) * t)
+                    let leftToLeft = mix0.left.left + (mix1.left.left - mix0.left.left) * t
+                    let leftToRight = mix0.left.right + (mix1.left.right - mix0.left.right) * t
+                    let rightToLeft = mix0.right.left + (mix1.right.left - mix0.right.left) * t
+                    let rightToRight = mix0.right.right + (mix1.right.right - mix0.right.right) * t
+                    l = leftSpeaker * leftToLeft + rightSpeaker * rightToLeft
+                    r = leftSpeakerFar * leftToRight + rightSpeakerFar * rightToRight
+                }
+            }
+            w = (w + 1) & mask
+
+            l = softClip(l); r = softClip(r)
+            peakOut = max(peakOut, max(abs(l), abs(r)))
+            if let rOut {
+                lOut[i * outStride] = l
+                rOut[i * outStride] = r
+            } else {
+                lOut[i * outStride] = (l + r) * 0.5
+            }
+        }
+        if os_unfair_lock_trylock(lock) {
+            meterIn = max(peakIn, meterIn * 0.85)
+            meterOut = max(peakOut, meterOut * 0.85)
+            os_unfair_lock_unlock(lock)
+        }
+    }
+}

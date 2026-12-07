@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>VOID EQ</string>
+    <key>CFBundleDisplayName</key><string>VOID EQ</string>
+    <key>CFBundleIdentifier</key><string>local.voideq</string>
+    <key>CFBundleExecutable</key><string>VoidEQ</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key><string>14.4</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>VOID EQ captura el audio del sistema para ecualizarlo y espacializarlo antes de mandarlo a tus auriculares.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>VOID EQ reconecta tus auriculares Sony para activar su sensor de movimiento.</string>
+    <key>NSMotionUsageDescription</key>
+    <string>VOID EQ usa el movimiento de tus AirPods para mantener el sonido fijo en el espacio (head tracking).</string>
+</dict>
+</plist>
