@@ -46,8 +46,22 @@ cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp THIRD_PARTY_NOTICES.txt "$APP/Contents/Resources/THIRD_PARTY_NOTICES.txt"
 ditto --noextattr --norsrc "$TRACKER_BIN" "$APP/Contents/Helpers/sony-head-tracker-macos"
 chmod 755 "$APP/Contents/Helpers/sony-head-tracker-macos"
-codesign --force -s - -i local.voideq.sony-head-tracker "$APP/Contents/Helpers/sony-head-tracker-macos"
-codesign --force -s - "$APP"
+# Firma: con un certificado local fijo, macOS mantiene los permisos (Monitoreo de entrada,
+# grabación de audio) entre builds. Sin él, firma ad-hoc y hay que volver a darlos en cada build.
+SIGN_KC="${VOIDEQ_SIGN_KEYCHAIN:-$HOME/Library/Keychains/voideq-signing.keychain-db}"
+SIGN_PASS_FILE="${VOIDEQ_SIGN_PASS_FILE:-$HOME/.config/voideq/signing-keychain-pass}"
+SIGN_ID="VOID EQ Local Signing"
+SIGN_ARGS=(-s -)
+if [ -f "$SIGN_KC" ] && [ -f "$SIGN_PASS_FILE" ]; then
+  security unlock-keychain -p "$(cat "$SIGN_PASS_FILE")" "$SIGN_KC"
+  SIGN_ARGS=(-s "$SIGN_ID" --keychain "$SIGN_KC")
+  echo "Firma: $SIGN_ID"
+else
+  echo "Firma: ad-hoc (los permisos de privacidad se pierden en cada build)"
+fi
+xattr -cr "$APP"
+codesign --force "${SIGN_ARGS[@]}" -i local.voideq.sony-head-tracker "$APP/Contents/Helpers/sony-head-tracker-macos"
+codesign --force "${SIGN_ARGS[@]}" "$APP"
 
 LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 if [ "$VARIANT" = "release" ]; then
