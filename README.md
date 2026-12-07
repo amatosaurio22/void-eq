@@ -94,7 +94,7 @@ $$\vec v = (\sin\theta\cos\phi,\ \sin\phi,\ -\cos\theta\cos\phi)$$
 
 Para que el parlante quede **quieto en la sala**, se le aplica la rotación **inversa** de la cabeza (yaw, después pitch, después roll, todos con signo negativo):
 
-$$\vec v' = R_{\text{roll}}(-r)\,R_{\text{pitch}}(-p)\,R_{\text{yaw}}(-y)\,\vec v,\qquad \theta' = \operatorname{atan2}(v'_x, -v'_z),\qquad \phi' = \arcsin v'_y$$
+$$\vec v' = R_{\text{roll}}(-r)\,R_{\text{pitch}}(-p)\,R_{\text{yaw}}(-y)\,\vec v,\qquad \theta' = \mathrm{atan2}(v'_x, -v'_z),\qquad \phi' = \arcsin v'_y$$
 
 #### ILD + ITD (sin HRTF)
 
@@ -145,7 +145,7 @@ $$\tau = \frac{d'-d}{343\ \text{m/s}} + \tau_\text{extra},\qquad g = m\cdot g_\t
 - El factor $d/d'$ es la atenuación por distancia extra.
 - El 2.6 calibra la mezcla para que "−14 dB" mida realmente unos −14 dB respecto del directo, porque las superficies ya absorben entre 3 y 8 dB.
 
-**Absorción por material.** Cada tap pasa por un pasabajos de un polo, $y \mathrel{+}= (1-a)(x-y)$ con $a = e^{-2\pi f_c/f_s}$:
+**Absorción por material.** Cada tap pasa por un pasabajos de un polo, $y \leftarrow y + (1-a)(x-y)$ con $a = e^{-2\pi f_c/f_s}$:
 
 | Superficie | $g_\text{sup}$ | $f_c$ |
 |---|---|---|
@@ -166,7 +166,7 @@ $$\tau = \frac{d'-d}{343\ \text{m/s}} + \tau_\text{extra},\qquad g = m\cdot g_\t
 
 **Los rebotes giran con la cabeza.** La dirección de llegada de cada tap es la de su imagen:
 
-$$\theta = \operatorname{atan2}(x', -z'),\qquad \phi = \arcsin(y'/d')$$
+$$\theta = \mathrm{atan2}(x', -z'),\qquad \phi = \arcsin(y'/d')$$
 
 Esa dirección pasa por la **misma rotación de cabeza y el mismo ILD/ITD** que el sonido directo. Al girar, el rebote de la pared izquierda se sigue escuchando desde la pared izquierda.
 
@@ -194,7 +194,7 @@ $$T_{60} = 0.42 + 0.09(H-2.7) + 0.12[\text{bombé}] - 0.08[\text{alfombra}] - 0.
 
 ### 7. Soft clip
 
-$$y = \begin{cases} x & |x|\le 0.85\\ \operatorname{sgn}(x)\big[0.85 + 0.15\tanh\big(\tfrac{|x|-0.85}{0.15}\big)\big] & |x|>0.85\end{cases}$$
+$$y = \begin{cases} x & |x|\le 0.85\\ \mathrm{sgn}(x)\big[0.85 + 0.15\tanh\big(\tfrac{|x|-0.85}{0.15}\big)\big] & |x|>0.85\end{cases}$$
 
 ---
 
