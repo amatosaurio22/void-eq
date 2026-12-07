@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <defs><pattern id="g" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#1c1c1c"/></pattern></defs>
+  <rect width="1000" height="560" fill="#000"/><rect width="1000" height="560" fill="url(#g)"/>
+  <style>
+    .t{fill:#fff;font-size:16px;font-weight:700;letter-spacing:1.5px}
+    .s{fill:#8a8a8a;font-size:11px;letter-spacing:1px}
+    .w{fill:#fff;font-size:12px;font-weight:700;letter-spacing:1px}
+    .r{fill:#D71921;font-size:12px;font-weight:700;letter-spacing:1px}
+  </style>
+  <text x="30" y="40" class="t">MÉTODO DE FUENTES IMAGEN (CORTE LATERAL)</text>
+  <text x="30" y="60" class="s">UN REBOTE EN UNA PARED PLANA = UNA FUENTE ESPEJADA DETRÁS DE ESA PARED. SIN RAYOS: UNA CUENTA POR SUPERFICIE.</text>
+
+<g transform="translate(0,50)">
+  <!-- room -->
+  <rect x="200" y="170" width="420" height="200" fill="none" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 6" stroke-width="2" stroke-linecap="round"/>
+  <text x="210" y="162" class="s">TECHO  y = H − 1.1</text>
+  <text x="210" y="390" class="s">PISO  y = −1.1</text>
+  <!-- mirrored room ghost -->
+  <rect x="200" y="370" width="420" height="120" fill="none" stroke="#fff" stroke-opacity=".12" stroke-dasharray="2 8"/>
+  <rect x="200" y="80" width="420" height="90" fill="none" stroke="#fff" stroke-opacity=".12" stroke-dasharray="2 8"/>
+
+  <!-- listener -->
+  <circle cx="300" cy="300" r="14" fill="none" stroke="#fff" stroke-width="2"/>
+  <text x="270" y="335" class="w">OYENTE</text>
+  <!-- source -->
+  <rect x="510" y="250" width="22" height="30" rx="3" fill="#fff"/>
+  <text x="490" y="240" class="w">FUENTE S</text>
+  <!-- image floor: S' at y mirrored: floor at 370; S y=265 -> 2*370-265 = 475 -->
+  <rect x="510" y="460" width="22" height="30" rx="3" fill="none" stroke="#D71921" stroke-width="2"/>
+  <text x="545" y="480" class="r">S′ PISO</text>
+  <!-- image ceiling: ceiling 170 -> 2*170-265 = 75 -->
+  <rect x="510" y="60" width="22" height="30" rx="3" fill="none" stroke="#D71921" stroke-width="2" stroke-opacity=".6"/>
+  <text x="545" y="80" class="r" fill-opacity=".7">S″ TECHO</text>
+
+  <!-- direct -->
+  <line x1="510" y1="265" x2="314" y2="300" stroke="#fff" stroke-width="2"/>
+  <!-- floor path: S' to listener crosses floor at point -->
+  <line x1="521" y1="475" x2="300" y2="300" stroke="#D71921" stroke-width="1.5" stroke-dasharray="4 5" stroke-opacity=".7"/>
+  <polyline points="521,265 413,370 300,300" fill="none" stroke="#D71921" stroke-width="2"/>
+  <circle cx="413" cy="370" r="4" fill="#D71921"/>
+  <!-- ceiling path -->
+  <polyline points="521,265 420,170 300,300" fill="none" stroke="#D71921" stroke-opacity=".55" stroke-width="2"/>
+
+  <text x="660" y="190" class="w">POR CADA SUPERFICIE</text>
+  <text x="660" y="215" class="s">1. ESPEJAR S → S′</text>
+  <text x="660" y="235" class="s">2. d′ = |S′|   (DISTANCIA AL OYENTE)</text>
+  <text x="660" y="255" class="s">3. DEMORA  τ = (d′ − d) / 343</text>
+  <text x="660" y="275" class="s">4. GANANCIA g·d / d′</text>
+  <text x="660" y="295" class="s">5. LP DE ABSORCIÓN (fc POR MATERIAL)</text>
+  <text x="660" y="315" class="s">6. DIRECCIÓN DE LLEGADA = ÁNGULO DE S′</text>
+  <text x="660" y="350" class="r">TRAZO ROJO = CAMINO REAL DEL REBOTE</text>
+  <text x="660" y="370" class="s">MISMO LARGO QUE LA RECTA S′ → OYENTE</text>
+</g>
+</svg>

@@ -42,18 +42,17 @@ struct SpatialSceneEditorView: View {
 
             Rectangle().fill(NT.line).frame(width: 1)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    scenesSection
-                    speakersSection
-                    if let sp = current { inspector(sp) }
-                    roomSection
+            Group {
+                if AppModel.snapshotDir != nil {
+                    // ImageRenderer no dibuja ScrollView: para las capturas va sin scroll.
+                    sidePanel.frame(maxHeight: .infinity, alignment: .top)
+                } else {
+                    ScrollView { sidePanel }
                 }
-                .padding(20)
             }
             .frame(width: 300)
         }
-        .frame(width: 960, height: 640)
+        .frame(width: 960, height: AppModel.snapshotDir != nil ? 1000 : 640)
         .background(NT.bg)
         .preferredColorScheme(.dark)
         .overlay(alignment: .topTrailing) {
@@ -61,6 +60,16 @@ struct SpatialSceneEditorView: View {
                 .keyboardShortcut(.defaultAction)
                 .opacity(0) // accesible por teclado (Enter); el botón visible está en el panel
         }
+    }
+
+    private var sidePanel: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            scenesSection
+            speakersSection
+            if let sp = current { inspector(sp) }
+            roomSection
+        }
+        .padding(20)
     }
 
     private var footer: String {

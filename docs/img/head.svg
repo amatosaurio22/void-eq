@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <defs><pattern id="g" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#1c1c1c"/></pattern></defs>
+  <rect width="960" height="400" fill="#000"/><rect width="960" height="400" fill="url(#g)"/>
+  <style>
+    .t{fill:#fff;font-size:16px;font-weight:700;letter-spacing:1.5px}
+    .s{fill:#8a8a8a;font-size:11px;letter-spacing:1px}
+    .w{fill:#fff;font-size:12px;font-weight:700;letter-spacing:1px}
+    .r{fill:#D71921;font-size:12px;font-weight:700}
+  </style>
+  <text x="30" y="40" class="t">LOS PARLANTES QUEDAN QUIETOS EN LA SALA</text>
+  <text x="30" y="60" class="s">SE APLICA LA ROTACIÓN INVERSA DE LA CABEZA A CADA DIRECCIÓN (MUNDO → CABEZA)</text>
+  <!-- left: head straight -->
+  <g transform="translate(220,215)">
+    <circle r="95" fill="none" stroke="#fff" stroke-opacity=".25" stroke-dasharray="2 6"/>
+    <circle r="26" fill="none" stroke="#fff" stroke-width="2"/>
+    <line x1="0" y1="-26" x2="0" y2="-44" stroke="#D71921" stroke-width="3"/>
+    <rect x="-11" y="-120" width="22" height="22" rx="3" fill="#fff"/>
+    <text x="-90" y="130" class="w">CABEZA AL FRENTE</text>
+    <text x="-90" y="148" class="s">FUENTE A 0° → AMBOS OÍDOS IGUAL</text>
+  </g>
+  <!-- right: head turned left 30 -->
+  <g transform="translate(560,215)">
+    <circle r="95" fill="none" stroke="#fff" stroke-opacity=".25" stroke-dasharray="2 6"/>
+    <g transform="rotate(-30)">
+      <circle r="26" fill="none" stroke="#fff" stroke-width="2"/>
+      <line x1="0" y1="-26" x2="0" y2="-44" stroke="#D71921" stroke-width="3"/>
+    </g>
+    <rect x="-11" y="-120" width="22" height="22" rx="3" fill="#fff"/>
+    <path d="M0,-60 A60,60 0 0,0 -30,-52" fill="none" stroke="#D71921" stroke-width="1.5"/>
+    <text x="-90" y="130" class="w">GIRO 30° A LA IZQUIERDA</text>
+    <text x="-90" y="148" class="s">LA FUENTE QUEDA A +30° (DERECHA)</text>
+  </g>
+  <text x="700" y="150" class="w">ILD + ITD</text>
+  <text x="700" y="175" class="s">pan = sin(az local)</text>
+  <text x="700" y="195" class="s">gL = √((1 − pan)/2)</text>
+  <text x="700" y="215" class="s">gR = √((1 + pan)/2)</text>
+  <text x="700" y="235" class="s">τL = max(0, pan)·0.65 ms</text>
+  <text x="700" y="255" class="s">τR = max(0, −pan)·0.65 ms</text>
+  <text x="700" y="285" class="r">OÍDO LEJANO: MÁS BAJO Y TARDE</text>
+</svg>

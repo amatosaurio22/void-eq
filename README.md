@@ -1,17 +1,245 @@
 # VOID EQ
 
-EQ y audio espacial para auriculares en macOS (14.4+), con estética Nothing.
+App de macOS (14.4+) que ecualiza y espacializa **todo el audio del sistema** para auriculares, con estética Nothing: negro, dot-matrix, rojo `#D71921`, tipografía mono.
 
-- Captura el audio del sistema con Core Audio process taps y lo procesa en tiempo real.
-- EQ paramétrico, crossfeed, ancho estéreo y escena 3D de parlantes virtuales (2.1, estudio, 5.1, 7.1, club, escenario).
-- Acústica de sala: alto de techo, techo plano/bombé, piso duro/alfombra, vacío/amueblado.
-- Head tracking con AirPods (CMHeadphoneMotionManager) o Sony WH-1000XM5 (vía el helper Sony Head Tracker).
+![VOID EQ — pantalla principal](docs/img/main.png)
+
+- **EQ de 10 bandas** con preamp automático para no saturar.
+- **Espacial**: crossfeed, ancho estéreo y parlantes virtuales fijos en el espacio.
+- **Escena 3D**: hasta 8 parlantes virtuales (sub / woofer / medios / agudos / rango completo) con escenas listas: Estéreo 2.1, Estudio, Cine 5.1, Envolvente 7.1, Club y Escenario.
+- **Acústica de sala**: alto de techo, techo plano o bombé, piso duro o alfombra, sala vacía o amueblada.
+- **Head tracking** con AirPods o Sony WH-1000XM5: los parlantes quedan quietos en la sala cuando girás la cabeza.
+
+![Editor de escena 3D con la sala](docs/img/scene-editor.png)
+
+| Estéreo 2.1 | Envolvente 7.1 | Escenario (techo bombé) |
+|---|---|---|
+| ![](docs/img/map-stereo.png) | ![](docs/img/map-71.png) | ![](docs/img/map-stage.png) |
+
+---
+
+## Cómo funciona
+
+![Flujo de señal](docs/img/flow.svg)
+
+Todo el procesamiento ocurre en el callback de Core Audio, muestra por muestra, con buffers preasignados: **en el hilo de audio no se reserva memoria, no se bloquea y no se hacen cuentas caras**. La interfaz calcula los coeficientes y la geometría de la sala, los deja en un buffer "pendiente" bajo un `os_unfair_lock`, y el hilo de audio los toma con `trylock` al principio de cada buffer. Si el lock está ocupado, sigue con los valores anteriores.
+
+### 1. Captura del audio del sistema
+
+Se usa la API de *process taps* de Core Audio (macOS 14.2+):
+
+1. `CATapDescription` captura la mezcla estéreo de todos los procesos **menos el propio** (si no, la app se escucharía a sí misma y habría realimentación).
+2. `AudioHardwareCreateProcessTap` crea el tap, que se mete en un *aggregate device* privado junto con la salida actual.
+3. Un `IOProc` recibe la entrada del tap y escribe la salida procesada. El tap silencia el audio original, así que solo se escucha la versión procesada.
+
+### 2. Ecualizador
+
+Diez filtros *biquad* de Robert Bristow-Johnson (RBJ Audio EQ Cookbook) en cascada: 31 Hz y 16 kHz son *shelving* y el resto son *peaking*, con $Q = 1.41$.
+
+$$A = 10^{G/40},\qquad \omega_0 = \frac{2\pi f_0}{f_s},\qquad \alpha = \frac{\sin\omega_0}{2Q}$$
+
+**Peaking:**
+
+$$b_0 = 1+\alpha A,\quad b_1 = -2\cos\omega_0,\quad b_2 = 1-\alpha A,\quad a_0 = 1+\frac{\alpha}{A},\quad a_1 = -2\cos\omega_0,\quad a_2 = 1-\frac{\alpha}{A}$$
+
+**Low shelf** (pendiente $S=1 \Rightarrow \alpha = \tfrac{\sin\omega_0}{2}\sqrt2$, y $c=\cos\omega_0$):
+
+$$b_0 = A\big[(A{+}1)-(A{-}1)c+2\sqrt A\,\alpha\big],\quad b_1 = 2A\big[(A{-}1)-(A{+}1)c\big],\quad b_2 = A\big[(A{+}1)-(A{-}1)c-2\sqrt A\,\alpha\big]$$
+$$a_0 = (A{+}1)+(A{-}1)c+2\sqrt A\,\alpha,\quad a_1 = -2\big[(A{-}1)+(A{+}1)c\big],\quad a_2 = (A{+}1)+(A{-}1)c-2\sqrt A\,\alpha$$
+
+El high shelf es el mismo con los signos de $c$ invertidos. Todos los coeficientes se normalizan por $a_0$ y se ejecutan en **forma directa II transpuesta**, que es numéricamente estable en `Float`:
+
+$$y = b_0x + z_1,\qquad z_1 \leftarrow b_1x - a_1y + z_2,\qquad z_2 \leftarrow b_2x - a_2y$$
+
+**Preamp automático.** Se evalúa la respuesta total en 129 frecuencias logarítmicas entre 20 Hz y 20 kHz, y se baja la ganancia de entrada en el pico. Así ningún boost puede clippear:
+
+$$P_{\text{dB}} = -\max\Big(0,\ \max_f \sum_{b=1}^{10} 20\log_{10}\big|H_b(e^{j2\pi f/f_s})\big|\Big)$$
+
+### 3. Crossfeed
+
+En parlantes reales, cada oído también escucha el parlante opuesto, más tarde y con menos agudos. El crossfeed imita eso: al canal opuesto se le pasa un pasabajos de un polo a 700 Hz y se lo retrasa 0.3 ms.
+
+$$\ell[n] = \ell[n-1] + a\,(x[n]-\ell[n-1]),\qquad a = 1-e^{-2\pi\cdot 700/f_s}$$
+$$L' = \frac{L + c\,\ell_R[n-D]}{1+c/2},\qquad R' = \frac{R + c\,\ell_L[n-D]}{1+c/2},\qquad D = 0.3\,\text{ms}$$
+
+### 4. Ancho estéreo (mid/side)
+
+$$M = \tfrac{L+R}{2},\qquad S = \tfrac{L-R}{2}\cdot w,\qquad L = M+S,\quad R = M-S$$
+
+### 5. Escena 3D: parlantes virtuales
+
+Cada parlante virtual toma el canal L, el R o la suma L+R, y se queda con su banda mediante un **crossover Linkwitz-Riley de 4.º orden** (dos Butterworth de 2.º orden, $Q = 1/\sqrt2$, en serie):
+
+| Banda | Rango |
+|---|---|
+| Completo | 100 Hz – 20 kHz |
+| Subwoofer | 20 – 100 Hz |
+| Woofer | 100 – 500 Hz |
+| Medios | 500 Hz – 3 kHz |
+| Agudos | 3 – 20 kHz |
+
+**Ganancia y distancia.** $g = 10^{G_{\text{dB}}/20}\cdot\min(1,\ 1.2/d)$, o sea que la ley inversa de la distancia empieza a pesar a partir de 1.2 m.
+
+**Normalización de energía.** Para que una escena de 8 parlantes no suene más fuerte que una de 2, cada fuente se pondera por la fracción del espectro (en octavas) que cubre:
+
+$$E_{L,R} = \sum_i g_i^2\,\frac{\log_2(f_{hi}/f_{lo})}{\log_2(1000)}\ \ (\times\tfrac12 \text{ si la fuente es L+R}),\qquad g_i \leftarrow \frac{g_i}{\sqrt{\max(1,E_L,E_R)}}$$
+
+#### Rotación de cabeza
+
+![Head tracking](docs/img/head.svg)
+
+La dirección de cada parlante se pasa a un vector unitario. Ejes: $+x$ a la derecha, $+y$ arriba, $-z$ al frente.
+
+$$\vec v = (\sin\theta\cos\phi,\ \sin\phi,\ -\cos\theta\cos\phi)$$
+
+Para que el parlante quede **quieto en la sala**, se le aplica la rotación **inversa** de la cabeza (yaw, después pitch, después roll, todos con signo negativo):
+
+$$\vec v' = R_{\text{roll}}(-r)\,R_{\text{pitch}}(-p)\,R_{\text{yaw}}(-y)\,\vec v,\qquad \theta' = \operatorname{atan2}(v'_x, -v'_z),\qquad \phi' = \arcsin v'_y$$
+
+#### ILD + ITD (sin HRTF)
+
+En vez de convolucionar con HRTFs, se usan las dos pistas principales de localización horizontal:
+
+$$\text{pan} = \sin\theta',\qquad g_L = \sqrt{\tfrac{1-\text{pan}}{2}},\qquad g_R = \sqrt{\tfrac{1+\text{pan}}{2}}$$
+$$\tau_L = \max(0,\text{pan})\cdot 0.65\,\text{ms},\qquad \tau_R = \max(0,-\text{pan})\cdot 0.65\,\text{ms}$$
+
+- La ley *equal-power* mantiene la potencia constante ($g_L^2+g_R^2 = 1$).
+- 0.65 ms es aproximadamente la diferencia de tiempo máxima entre los oídos de una cabeza humana.
+- Los agudos además reciben una pista de altura: $\times(1 + 0.18\sin\phi')$.
+
+Las demoras fraccionarias se leen con interpolación lineal entre dos muestras del buffer circular.
+
+**Sin "zipper noise".** La orientación de la cabeza se suaviza por buffer, $h_1 = h_0 + (h_\text{target}-h_0)\cdot\min(1, N/(0.06 f_s))$, y dentro del buffer las ganancias y demoras se interpolan linealmente de $h_0$ a $h_1$ muestra por muestra.
+
+### 6. Acústica de sala sin raytracing
+
+![Método de fuentes imagen](docs/img/image-source.svg)
+
+El raytracing lanza miles de rayos y sigue sus rebotes, lo que es carísimo para hacerlo en tiempo real y en cada muestra. Pero si la sala es una **caja rectangular** ("shoebox"), las reflexiones tempranas se pueden calcular **exactamente** con el **método de fuentes imagen** (Allen & Berkley, 1979):
+
+> Rebotar en una pared plana equivale a escuchar una copia de la fuente **espejada detrás de esa pared**. El camino real (fuente → pared → oído) mide exactamente lo mismo que la recta de la imagen al oído.
+
+Así que en lugar de trazar rayos se hace **una cuenta por superficie**: 6 reflexiones de primer orden por parlante. Para las reflexiones tardías, que son estadísticas y no direccionales, se usa una red de retardos realimentada (FDN).
+
+#### Geometría
+
+El oyente está en el origen, con los oídos a 1.1 m del piso. La sala mide como mínimo 5 × 6 m y crece hasta que entran todos los parlantes, con 0.6 m de margen:
+
+$$W = \max\big(2.5,\ \max_i|x_i|+0.6\big),\qquad L = \max\big(3,\ \max_i|z_i|+0.6\big),\qquad y_\text{piso} = -1.1,\qquad y_\text{techo} = H-1.1$$
+
+#### Fuentes imagen
+
+Para una fuente en $S = (x,y,z)$:
+
+| Superficie | Imagen $S'$ |
+|---|---|
+| Piso | $(x,\ 2y_\text{piso}-y,\ z)$ |
+| Techo | $(x,\ 2y_\text{techo}-y,\ z)$, con $y_\text{techo}+0.6$ si es bombé |
+| Pared izquierda / derecha | $(\mp 2W - x,\ y,\ z)$ |
+| Pared frontal / trasera | $(x,\ y,\ \mp 2L - z)$ |
+
+Con $d = |S|$ y $d' = |S'|$, cada reflexión es un *tap* con:
+
+$$\tau = \frac{d'-d}{343\ \text{m/s}} + \tau_\text{extra},\qquad g = m\cdot g_\text{sup}\cdot\frac{d}{d'},\qquad m = 10^{\text{mezcla}_\text{dB}/20}\cdot 2.6$$
+
+- El factor $d/d'$ es la atenuación por distancia extra.
+- El 2.6 calibra la mezcla para que "−14 dB" mida realmente unos −14 dB respecto del directo, porque las superficies ya absorben entre 3 y 8 dB.
+
+**Absorción por material.** Cada tap pasa por un pasabajos de un polo, $y \mathrel{+}= (1-a)(x-y)$ con $a = e^{-2\pi f_c/f_s}$:
+
+| Superficie | $g_\text{sup}$ | $f_c$ |
+|---|---|---|
+| Piso duro | 0.70 | 11 kHz |
+| Piso con alfombra | 0.42 | 1.4 kHz |
+| Techo plano | 0.60 | 8 kHz |
+| Techo bombé | 0.50 | 6 kHz |
+| Paredes (vacío) | 0.62 | 9 kHz |
+| Laterales y fondo (amueblado) | 0.62 × 0.63 (−4 dB) | 3.5 kHz |
+| Frente (amueblado) | 0.62 × 0.89 | 6 kHz |
+
+**Techo bombé.** Una bóveda real no devuelve un único rebote: lo desparrama. Por eso, además de subir el plano 0.6 m, se agregan dos micro-rebotes escalonados y abiertos en estéreo. Esto evita el "foco" que colorea el sonido.
+
+| Extra | Ganancia | $f_c$ | $\tau_\text{extra}$ | Desvío de azimut |
+|---|---|---|---|---|
+| 1 | $0.6\,g_\text{techo}$ | 5 kHz | +2.3 ms | +0.44 rad |
+| 2 | $0.4\,g_\text{techo}$ | 4 kHz | +4.7 ms | −0.44 rad |
+
+**Los rebotes giran con la cabeza.** La dirección de llegada de cada tap es la de su imagen:
+
+$$\theta = \operatorname{atan2}(x', -z'),\qquad \phi = \arcsin(y'/d')$$
+
+Esa dirección pasa por la **misma rotación de cabeza y el mismo ILD/ITD** que el sonido directo. Al girar, el rebote de la pared izquierda se sigue escuchando desde la pared izquierda.
+
+**Costo.** 8 fuentes × 8 taps = 64 lecturas fraccionarias más 64 filtros de un polo por muestra. Toda la geometría (espejos, raíces cuadradas, `atan2`) se calcula **una sola vez**, cuando cambia un parámetro, fuera del hilo de audio.
+
+#### Cola difusa: FDN 4×4
+
+Después de los primeros rebotes el campo es difuso, así que no hace falta saber de dónde viene cada reflexión. Se usan 4 líneas de retardo realimentadas a través de una **matriz de Householder**:
+
+$$\mathbf{A} = \mathbf I - \tfrac12\mathbf 1\mathbf 1^\top \quad\Rightarrow\quad \text{fb}_i = \Big(o_i - \tfrac12\sum_j o_j\Big)\, g_i$$
+
+Para $N = 4$ esa matriz es ortogonal: conserva la energía y mezcla todas las líneas con todas, lo que da una cola densa y sin resonancias.
+
+- **Retardos** (primos entre sí): 29.7, 37.1, 41.1 y 43.7 ms, multiplicados por $\sqrt{\text{área}/30\,\text{m}^2}$.
+- **Ganancia por línea** para el tiempo de reverberación $T_{60}$ buscado:
+
+$$g_i = 10^{-3D_i/(T_{60}f_s)}$$
+
+- **$T_{60}$ según la sala** (limitado a 0.18–1.0 s):
+
+$$T_{60} = 0.42 + 0.09(H-2.7) + 0.12[\text{bombé}] - 0.08[\text{alfombra}] - 0.14[\text{amueblado}] + 0.1\big(\tfrac{\text{área}}{30}-1\big)$$
+
+- **Amortiguación de agudos** dentro del lazo: pasabajos a 6 kHz (3.5 kHz si está amueblado; ×0.8 con alfombra).
+- **Entrada y salida:** entra $\pm\tfrac12\sum x$ con signos alternados, sale $L = (o_0+o_2)\,t$ y $R = (o_1+o_3)\,t$, con $t = 0.35\,m$, decorrelacionado entre oídos.
+
+### 7. Soft clip
+
+$$y = \begin{cases} x & |x|\le 0.85\\ \operatorname{sgn}(x)\big[0.85 + 0.15\tanh\big(\tfrac{|x|-0.85}{0.15}\big)\big] & |x|>0.85\end{cases}$$
+
+---
+
+## Head tracking
+
+- **AirPods / Beats:** `CMHeadphoneMotionManager` entrega la orientación de la cabeza (actitud) directamente.
+- **Sony WH-1000XM5:** la app incluye, en `Contents/Helpers`, el *bridge* oficial **Sony Head Tracker v2.2.0**. Habla el protocolo HID de Android Head Tracker y manda yaw, pitch y roll en JSON por UDP a `127.0.0.1:14243` (~25 muestras por segundo). Si el Bluetooth queda trabado, el botón "Reconectar" cierra y reabre la conexión con `IOBluetooth`.
+
+Convención: yaw positivo = giro a la izquierda, pitch positivo = mirar arriba (regla de la mano derecha). Botón **RECENTRAR** para fijar el frente.
+
+## El mapa 3D
+
+El mapa es un `Canvas` de SwiftUI, sin SceneKit ni Metal:
+
+- **Proyección perspectiva:** $p = c + f\,\big(\tfrac{\vec r\cdot\hat x}{\vec r\cdot\hat z},\ -\tfrac{\vec r\cdot\hat y}{\vec r\cdot\hat z}\big)$, con una cámara orbital.
+- **Dibujo:** cada objeto es una nube de puntos (gabinetes, cabeza en esfera de Fibonacci, sala) que se ordena por profundidad (*painter's algorithm*).
+- **Corte arquitectónico:** las paredes del lado de la cámara no se dibujan, para ver la sala como una maqueta abierta.
+- **Arrastre:** mover un parlante desproyecta el cursor sobre su plano horizontal (intersección rayo–plano).
+
+---
 
 ## Compilar
 
+Requiere Xcode Command Line Tools (Swift 5.10+) y el binario universal de [Sony Head Tracker v2.2.0](THIRD_PARTY_NOTICES.txt):
+
 ```bash
-./build.sh            # beta → build/VOID EQ Beta.app
-./build.sh release    # instala /Applications/VOID EQ.app
+./build.sh            # beta    → build/VOID EQ Beta.app (no toca /Applications)
+./build.sh release    # release → /Applications/VOID EQ.app
 ```
 
-Requiere el binario universal de Sony Head Tracker v2.2.0 (ruta por defecto en `build.sh`, o definí `SONY_HEAD_TRACKER_BIN`).
+La ruta del binario de Sony se puede cambiar con `SONY_HEAD_TRACKER_BIN=/ruta/al/binario ./build.sh`.
+
+La primera vez, macOS pide permiso de **grabación de audio del sistema** (Ajustes → Privacidad). Como la firma es ad-hoc, después de recompilar puede volver a pedirlo.
+
+### Regenerar las capturas del README
+
+```bash
+swift build -c release && VOIDEQ_SNAPSHOT="$PWD/docs/img" .build/release/VoidEQ
+```
+
+En modo captura la app no toca el audio, el head tracking ni las preferencias: renderiza las vistas con `ImageRenderer` y sale.
+
+## Referencias
+
+- J. B. Allen, D. A. Berkley — *Image method for efficiently simulating small-room acoustics*, JASA 1979.
+- R. Bristow-Johnson — *Audio EQ Cookbook*.
+- J.-M. Jot, A. Chaigne — *Digital delay networks for designing artificial reverberators*, AES 1991.
+- Lord Rayleigh — *Duplex theory* (ITD/ILD), 1907.

@@ -1,0 +1,48 @@
+import SwiftUI
+import AppKit
+
+/// Genera las imágenes del README: `VOIDEQ_SNAPSHOT=docs/img .build/release/VoidEQ`.
+@MainActor
+enum Snapshots {
+    static func render(to dir: String) {
+        let url = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let model = AppModel()
+        model.s.gains = [4, 3, 2, 0, -1, -1, 1, 3, 4, 4]
+        model.s.preset = "ROCK"
+        model.s.spatialOn = true
+        if let cine = SpatialScenePreset.all.first(where: { $0.name == "CINE 5.1" }) { model.applyScene(cine) }
+        model.s.room = RoomAcoustics()
+
+        write(ContentView(model: model, engine: model.engine, head: model.head)
+                .fixedSize(), to: url.appendingPathComponent("main.png"))
+        write(SpatialSceneEditorView(model: model, head: model.head),
+              to: url.appendingPathComponent("scene-editor.png"))
+
+        model.s.room.vaulted = true
+        model.s.room.carpet = false
+        model.s.room.ceilingHeight = 4.0
+        if let club = SpatialScenePreset.all.first(where: { $0.name == "CLUB" }) { model.applyScene(club) }
+        write(SpatialSceneEditorView(model: model, head: model.head),
+              to: url.appendingPathComponent("scene-club-vaulted.png"))
+
+        for (name, preset) in [("map-stereo", "ESTÉREO 2.1"), ("map-71", "ENVOLVENTE 7.1"), ("map-stage", "ESCENARIO")] {
+            guard let p = SpatialScenePreset.all.first(where: { $0.name == preset }) else { continue }
+            var room = RoomAcoustics()
+            room.vaulted = name == "map-stage"
+            write(SpatialMap3D(speakers: p.speakers, selected: nil, headYaw: 0.35, headPitch: 0, headRoll: 0,
+                               level: 0.4, enabled: true, room: room, onSelect: { _ in }, onMove: { _, _, _ in })
+                    .frame(width: 620, height: 460).background(NT.bg),
+                  to: url.appendingPathComponent("\(name).png"))
+        }
+    }
+
+    private static func write<V: View>(_ view: V, to file: URL) {
+        let r = ImageRenderer(content: view.environment(\.colorScheme, .dark))
+        r.scale = 2
+        guard let cg = r.cgImage else { print("sin imagen: \(file.lastPathComponent)"); return }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        try? rep.representation(using: .png, properties: [:])?.write(to: file)
+        print("ok \(file.lastPathComponent) \(cg.width)x\(cg.height)")
+    }
+}

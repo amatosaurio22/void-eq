@@ -123,6 +123,7 @@ final class AppModel: ObservableObject {
             if s.gains != oldValue.gains || s.eqOn != oldValue.eqOn {
                 eqPreamp = s.eqOn ? DSP.preamp(for: s.gains, sr: responseSampleRate) : 0
             }
+            if Self.snapshotDir != nil { return }
             if s.enabled != oldValue.enabled { s.enabled ? engine.start() : engine.stop() }
             if s.invertSony != oldValue.invertSony { head.invertSony = s.invertSony; head.recenter() }
             if s.headTracking != oldValue.headTracking { s.headTracking ? head.start() : head.stop() }
@@ -141,9 +142,13 @@ final class AppModel: ObservableObject {
     private var responseSampleRate: Double = 48000
     private var lastHeadTrackingAudioLog = Date.distantPast
     private static let key = "voideq.settings.v1"
+    /// Modo captura para la documentación: no toca el audio, el head tracking ni las preferencias.
+    static let snapshotDir = ProcessInfo.processInfo.environment["VOIDEQ_SNAPSHOT"]
 
     init() {
-        if let d = UserDefaults.standard.data(forKey: Self.key),
+        if Self.snapshotDir != nil {
+            s = Settings()
+        } else if let d = UserDefaults.standard.data(forKey: Self.key),
            let v = try? JSONDecoder().decode(Settings.self, from: d) {
             s = v
         } else {
@@ -156,8 +161,10 @@ final class AppModel: ObservableObject {
         }
         head.invertSony = s.invertSony
         pushDSP()
-        if s.enabled { engine.start() }
-        if s.headTracking { head.start() }
+        if Self.snapshotDir == nil {
+            if s.enabled { engine.start() }
+            if s.headTracking { head.start() }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -265,6 +272,7 @@ final class AppModel: ObservableObject {
     func shutdown() { engine.stop(); head.stop() }
 
     private func save() {
+        guard Self.snapshotDir == nil else { return }
         if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: Self.key) }
     }
 

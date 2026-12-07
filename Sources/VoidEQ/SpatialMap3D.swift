@@ -25,9 +25,16 @@ struct SpatialMap3D: View {
 
     static let floorY = -1.1
 
+    /// Con sala, la cámara se aleja para que entre entera (la sala crece con los parlantes).
+    private var roomZoom: Double {
+        guard let room else { return 1 }
+        let g = RoomGeometry(room: room, speakers: speakers)
+        return max(1, (max(g.halfWidth, g.halfLength) + 0.4) / 2.2)
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let cam = Camera(yaw: camYaw, pitch: camPitch, distance: camDistance, size: geo.size)
+            let cam = Camera(yaw: camYaw, pitch: camPitch, distance: camDistance * roomZoom, size: geo.size)
             TimelineView(.animation(minimumInterval: 1 / 30, paused: level < 0.002 || !enabled)) { timeline in
                 Canvas { ctx, _ in
                     draw(ctx, cam: cam, time: timeline.date.timeIntervalSinceReferenceDate)
@@ -141,7 +148,7 @@ struct SpatialMap3D: View {
         let lvl = enabled ? min(1, max(0, (20 * log10(max(Double(level), 1e-5)) + 48) / 48)) : 0
 
         if let room {
-            drawRoom(room, add: add)
+            drawRoom(room, cam: cam, add: add)
         } else {
             drawOpenFloor(add: add)
         }
@@ -162,7 +169,7 @@ struct SpatialMap3D: View {
     private typealias Adder = (V3, Double, Color, CGFloat) -> Void
 
     /// Sala: piso dentro de las paredes, alfombra, aristas, techo plano o bombé y muebles.
-    private func drawRoom(_ room: RoomAcoustics, add: Adder) {
+    private func drawRoom(_ room: RoomAcoustics, cam: Camera, add: Adder) {
         let g = RoomGeometry(room: room, speakers: speakers)
         let W = g.halfWidth, L = g.halfLength, fy = g.floorY, cy = g.ceilingY
         let edge = Color.white.opacity(0.4)
@@ -196,11 +203,28 @@ struct SpatialMap3D: View {
             let n = max(1, Int(len / step))
             for i in 0...n { add(a + (b - a) * (Double(i) / Double(n)), size, c, 0.6) }
         }
+        // Corte arquitectónico: las paredes del lado de la cámara no se dibujan,
+        // así la sala se ve como una maqueta abierta y no tapa los parlantes.
         let corners = [V3(-W, 0, -L), V3(W, 0, -L), V3(W, 0, L), V3(-W, 0, L)]
+        // Pared i va de corners[i] a corners[i+1]: frente, derecha, atrás, izquierda.
+        let p = cam.position
+        let far = [p.z > -L, p.x < W, p.z < L, p.x > -W]
         for i in 0..<4 {
             let a = corners[i], b = corners[(i + 1) % 4]
             line(V3(a.x, fy, a.z), V3(b.x, fy, b.z))
-            line(V3(a.x, fy, a.z), V3(a.x, cy, a.z))
+            if far[i] || far[(i + 3) % 4] { line(V3(a.x, fy, a.z), V3(a.x, cy, a.z)) }
+            guard far[i] else { continue }
+            // Trama tenue sobre las paredes del fondo.
+            let len = (b - a).length
+            let n = Int(len / 0.5)
+            var yy = fy + 0.5
+            while yy < cy - 0.1 {
+                for k in 1..<max(2, n) {
+                    let q = a + (b - a) * (Double(k) / Double(n))
+                    add(V3(q.x, yy, q.z), 0.009, .white.opacity(0.1), 0.4)
+                }
+                yy += 0.5
+            }
         }
         // Techo
         if room.vaulted {
@@ -208,27 +232,23 @@ struct SpatialMap3D: View {
             let rise = 0.6
             var z = -L
             while z <= L + 1e-6 {
+                defer { z += L / 2 }
+                // El arco pegado a la pared cercana a la cámara se omite (corte).
+                if (z < -L + 0.01 && !far[0]) || (z > L - 0.01 && !far[2]) { continue }
                 let n = 28
                 for i in 0...n {
                     let t = Double(i) / Double(n)
                     let xx = -W + 2 * W * t
                     add(V3(xx, cy + rise * sin(.pi * t), z), 0.011, .white.opacity(0.32), 0.6)
                 }
-                z += L / 2
             }
-            for i in 0..<4 { let a = corners[i], b = corners[(i + 1) % 4]
-                if a.z == b.z { line(V3(a.x, cy, a.z), V3(b.x, cy, b.z), 0.2, edge.opacity(0.6)) } }
-            line(V3(0, cy + rise, -L), V3(0, cy + rise, L), 0.15, .white.opacity(0.35))
+            for i in 0..<4 where far[i] { let a = corners[i], b = corners[(i + 1) % 4]
+                line(V3(a.x, cy, a.z), V3(b.x, cy, b.z), 0.2, edge.opacity(0.6)) }
+            line(V3(0, cy + rise, -L), V3(0, cy + rise, L), 0.15, .white.opacity(0.3))
         } else {
-            for i in 0..<4 {
+            for i in 0..<4 where far[i] {
                 let a = corners[i], b = corners[(i + 1) % 4]
                 line(V3(a.x, cy, a.z), V3(b.x, cy, b.z))
-            }
-            var x2 = -W
-            while x2 <= W + 1e-6 {
-                var z2 = -L
-                while z2 <= L + 1e-6 { add(V3(x2, cy, z2), 0.009, .white.opacity(0.09), 0.4); z2 += 0.5 }
-                x2 += 0.5
             }
         }
         // Muebles: sillón detrás del oyente y biblioteca contra la pared derecha.
