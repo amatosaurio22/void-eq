@@ -1,5 +1,18 @@
-SonyHID.swift adapta la lógica HID de Sony Head Tracker
+VOID EQ — avisos de terceros
+============================
+
+Sony Head Tracker v2.2.0
 https://github.com/NicholasSlattery/sony-head-tracker
+Autor: Nicholas Slattery y los contribuidores de Sony Head Tracker
+
+VOID EQ incluye, sin modificar, el ejecutable universal de macOS de Sony Head
+Tracker (Contents/Helpers/sony-head-tracker-macos). Solo se vuelve a firmar
+ad-hoc para poder empaquetarlo en la app. Es el que lee los sensores de
+movimiento de los Sony WH-1000XM5 y le pasa la orientación de la cabeza a
+VOID EQ por UDP local. Toda la comunicación con los auriculares es trabajo de
+ese proyecto.
+
+Licencia (copiada textual del archivo LICENSE de la versión 2.2.0):
 
 MIT License
 

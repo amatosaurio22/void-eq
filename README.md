@@ -10,6 +10,8 @@ App de macOS (14.4+) que ecualiza y espacializa **todo el audio del sistema** pa
 - **Acústica de sala**: alto de techo, techo plano o bombé, piso duro o alfombra, sala vacía o amueblada.
 - **Head tracking** con AirPods o Sony WH-1000XM5: los parlantes quedan quietos en la sala cuando girás la cabeza.
 
+> El head tracking de los Sony WH-1000XM5 funciona gracias a **[Sony Head Tracker](https://github.com/NicholasSlattery/sony-head-tracker)** de **[Nicholas Slattery](https://github.com/NicholasSlattery)** (licencia MIT). Ver [Créditos](#créditos).
+
 ![Editor de escena 3D con la sala](docs/img/scene-editor.png)
 
 | Estéreo 2.1 | Envolvente 7.1 | Escenario (techo bombé) |
@@ -201,7 +203,7 @@ $$y = \begin{cases} x & |x|\le 0.85\\ \mathrm{sgn}(x)\big[0.85 + 0.15\tanh\big(\
 ## Head tracking
 
 - **AirPods / Beats:** `CMHeadphoneMotionManager` entrega la orientación de la cabeza (actitud) directamente.
-- **Sony WH-1000XM5:** la app incluye, en `Contents/Helpers`, el *bridge* oficial **Sony Head Tracker v2.2.0**. Habla el protocolo HID de Android Head Tracker y manda yaw, pitch y roll en JSON por UDP a `127.0.0.1:14243` (~25 muestras por segundo). Si el Bluetooth queda trabado, el botón "Reconectar" cierra y reabre la conexión con `IOBluetooth`.
+- **Sony WH-1000XM5:** la app incluye, en `Contents/Helpers`, el ejecutable de **[Sony Head Tracker v2.2.0](https://github.com/NicholasSlattery/sony-head-tracker)** de Nicholas Slattery, sin modificar. Habla el protocolo HID de Android Head Tracker y manda yaw, pitch y roll en JSON por UDP a `127.0.0.1:14243` (~25 muestras por segundo). Si el Bluetooth queda trabado, el botón "Reconectar" cierra y reabre la conexión con `IOBluetooth`.
 
 Convención: yaw positivo = giro a la izquierda, pitch positivo = mirar arriba (regla de la mano derecha). Botón **RECENTRAR** para fijar el frente.
 
@@ -218,7 +220,7 @@ El mapa es un `Canvas` de SwiftUI, sin SceneKit ni Metal:
 
 ## Compilar
 
-Requiere Xcode Command Line Tools (Swift 5.10+) y el binario universal de [Sony Head Tracker v2.2.0](THIRD_PARTY_NOTICES.txt):
+Requiere Xcode Command Line Tools (Swift 5.10+) y el binario universal de [Sony Head Tracker v2.2.0](https://github.com/NicholasSlattery/sony-head-tracker/releases) (bajalo de sus releases):
 
 ```bash
 ./build.sh            # beta    → build/VOID EQ Beta.app (no toca /Applications)
@@ -236,6 +238,11 @@ swift build -c release && VOIDEQ_SNAPSHOT="$PWD/docs/img" .build/release/VoidEQ
 ```
 
 En modo captura la app no toca el audio, el head tracking ni las preferencias: renderiza las vistas con `ImageRenderer` y sale.
+
+## Créditos
+
+- **[Sony Head Tracker](https://github.com/NicholasSlattery/sony-head-tracker)**, de [Nicholas Slattery](https://github.com/NicholasSlattery) y sus contribuidores (MIT). Es el que lee los sensores de movimiento de los Sony WH-1000XM5. VOID EQ empaqueta su ejecutable de macOS sin cambios y solo escucha la orientación que manda por UDP local. La licencia completa está en [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) y también va dentro de la app, en `Contents/Resources`.
+  Si te sirve el head tracking con tus Sony, dale una ⭐ a [su repo](https://github.com/NicholasSlattery/sony-head-tracker).
 
 ## Referencias
 
