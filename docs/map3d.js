@@ -54,6 +54,7 @@ export class Map3D {
     this.ctx = canvas.getContext('2d');
     this.onSelect = onSelect; this.onMove = onMove;
     this.state = { speakers: [], selected: null, room: null, enabled: true, level: 0 };
+    this.showBounces = true;
     this.cam = { yaw: 0.55, pitch: 0.62, dist: 7.2 };
     this.camTarget = null;
     this.drag = null;
@@ -157,6 +158,7 @@ export class Map3D {
 
     if (room) this.drawRoom(room, cam, put); else this.drawOpenFloor(put);
     this.drawSpeakers(put, lvl, time);
+    if (room && this.showBounces) this.drawBounces(put, room, time);
     this.drawHead(cam, put);
 
     // Pintar de atrás hacia adelante.
@@ -169,6 +171,7 @@ export class Map3D {
       ctx.beginPath(); ctx.arc(dots[o], dots[o + 1], dots[o + 3], 0, Math.PI * 2); ctx.fill();
     }
     this.drawLabels(ctx, cam, room);
+    if (room && this.showBounces) this.drawBounceLabels(ctx, cam, room);
   }
 
   drawOpenFloor(put) {
@@ -271,6 +274,76 @@ export class Map3D {
         const pulse = lvl > 0 && !sp.muted && Math.abs(phase) < 0.03 ? lvl : 0;
         put(add(c, mul(toHead, t)), 0.009 + pulse * 0.012, base, 0.12 + pulse * 0.7);
       }
+    }
+  }
+
+  /** Caminos de rebote en piso y techo (fuentes imagen), con frentes de onda en cámara lenta. */
+  bounces(room) {
+    const g = roomGeometry(room, this.state.speakers);
+    const ceil = room.vaulted ? g.ceilY + 0.6 : g.ceilY;     // mismo plano que usa el DSP
+    const out = [];
+    for (const sp of this.state.speakers) {
+      if (sp.muted) continue;
+      const s = speakerPosition(sp);
+      for (const [kind, plane] of [['PISO', g.floorY], ['TECHO', ceil]]) {
+        const img = v(s.x, 2 * plane - s.y, s.z);            // fuente espejada
+        const t = plane / img.y;                             // la recta oyente→imagen corta el plano
+        if (!(t > 0 && t < 1)) continue;
+        const p = mul(img, t);
+        const d1 = len(sub(p, s)), d2 = len(p), direct = len(s);
+        out.push({ sp, kind, s, p, d1, d2, delayMs: (d1 + d2 - direct) / 343 * 1000 });
+      }
+    }
+    return out;
+  }
+
+  drawBounces(put, room, time) {
+    const sel = this.state.selected;
+    const speed = 2.4, spacing = 4.8;       // m/s en cámara lenta; un frente cada 2 s
+    for (const b of this.bounces(room)) {
+      const focus = b.sp.id === sel;
+      const col = b.kind === 'PISO' ? RED : WHITE;
+      const base = focus ? 0.75 : sel ? 0.05 : 0.16;
+      const seg = (a, c, len0) => {
+        const L = len(sub(c, a)), n = Math.max(1, Math.floor(L / 0.07));
+        for (let i = 0; i <= n; i++) put(add(a, mul(sub(c, a), i / n)), focus ? 0.012 : 0.008, col, base, focus ? 0.9 : 0.6);
+        return L + len0;
+      };
+      seg(b.s, b.p, 0); seg(b.p, v(0, 0, 0), 0);
+      if (!focus) continue;
+      // Frentes de onda: viajan desde el parlante, rebotan y llegan al oyente.
+      const total = b.d1 + b.d2, phase = (time * speed) % spacing;
+      for (let s0 = phase; s0 <= total; s0 += spacing) {
+        for (let k = 0; k < 4; k++) {
+          const s = s0 - k * 0.06;
+          if (s < 0) continue;
+          const pt = s <= b.d1 ? add(b.s, mul(sub(b.p, b.s), s / b.d1)) : mul(b.p, 1 - (s - b.d1) / b.d2);
+          put(pt, 0.036 - k * 0.007, col, 1 - k * 0.22, 1.6);
+        }
+      }
+      // Onda en la superficie cuando el frente toca el piso o el techo.
+      const age = (((phase - b.d1) % spacing) + spacing) % spacing / speed;
+      if (age < 0.9) {
+        const r = 0.05 + age * 0.45, n = 22;
+        for (let i = 0; i < n; i++) {
+          const a = i / n * 2 * Math.PI;
+          put(add(b.p, v(Math.cos(a) * r, 0, Math.sin(a) * r)), 0.014, col, 0.9 * (1 - age / 0.9), 0.9);
+        }
+      }
+      put(b.p, 0.02, col, 0.9);
+    }
+  }
+
+  drawBounceLabels(ctx, cam, room) {
+    const sel = this.state.selected;
+    if (!sel) return;
+    ctx.font = 'bold 9px ui-monospace, Menlo, monospace';
+    for (const b of this.bounces(room)) {
+      if (b.sp.id !== sel) continue;
+      const pr = cam.project(b.p);
+      if (!pr) continue;
+      ctx.fillStyle = b.kind === 'PISO' ? 'rgb(215,25,33)' : '#fff';
+      ctx.fillText(`${b.kind} +${b.delayMs.toFixed(1)} MS`, pr.x, pr.y + (b.kind === 'PISO' ? 14 : -12));
     }
   }
 

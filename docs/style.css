@@ -75,6 +75,7 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bord
 #map { width: 100%; height: 100%; display: block; touch-action: none; }
 .map-buttons { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; }
 .map-buttons .pill { background: #000; }
+.map-buttons .pill.on { background: #fff; color: #000; }
 .side { max-height: 680px; overflow-y: auto; padding-right: 4px; }
 .side .card-head.small:first-child { margin-top: 0; }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

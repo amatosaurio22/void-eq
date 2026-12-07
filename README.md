@@ -125,6 +125,10 @@ El raytracing lanza miles de rayos y sigue sus rebotes, lo que es carísimo para
 
 Así que en lugar de trazar rayos se hace **una cuenta por superficie**: 6 reflexiones de primer orden por parlante. Para las reflexiones tardías, que son estadísticas y no direccionales, se usa una red de retardos realimentada (FDN).
 
+En el mapa 3D, el botón **REBOTES** muestra esto en vivo. Al tocar un parlante aparece su camino de rebote en el techo (blanco) y en el piso (rojo), calculado con la misma fuente imagen que usa el DSP. Unos frentes de onda en cámara lenta viajan por esos caminos y dejan una onda en la superficie al tocarla. La etiqueta indica cuántos milisegundos después del sonido directo llega cada rebote.
+
+![Rebotes en piso y techo](docs/img/map-bounces.png)
+
 #### Geometría
 
 El oyente está en el origen, con los oídos a 1.1 m del piso. La sala mide como mínimo 5 × 6 m y crece hasta que entran todos los parlantes, con 0.6 m de margen:

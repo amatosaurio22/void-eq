@@ -18,6 +18,7 @@ struct SpatialMap3D: View {
     @State private var camYaw: Double = 0.55
     @State private var camPitch: Double = 0.62
     @State private var camDistance: Double = 7.2
+    @State private var showBounces = true
     @State private var dragMode: DragMode?
     @State private var dragStart = (yaw: 0.0, pitch: 0.0)
 
@@ -35,7 +36,7 @@ struct SpatialMap3D: View {
     var body: some View {
         GeometryReader { geo in
             let cam = Camera(yaw: camYaw, pitch: camPitch, distance: camDistance * roomZoom, size: geo.size)
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: level < 0.002 || !enabled)) { timeline in
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: !enabled || (level < 0.002 && !animatingBounces))) { timeline in
                 Canvas { ctx, _ in
                     draw(ctx, cam: cam, time: timeline.date.timeIntervalSinceReferenceDate)
                 }
@@ -56,6 +57,7 @@ struct SpatialMap3D: View {
 
     private var viewButtons: some View {
         HStack(spacing: 6) {
+            if room != nil { Pill(text: "REBOTES", selected: showBounces) { showBounces.toggle() } }
             Pill(text: "3D") { setView(yaw: 0.55, pitch: 0.62) }
             Pill(text: "ARRIBA") { setView(yaw: 0, pitch: 1.5) }
             Pill(text: "FRENTE") { setView(yaw: .pi, pitch: 0.18) }
@@ -155,6 +157,7 @@ struct SpatialMap3D: View {
 
         // Parlantes: gabinete de puntos, cono hacia el oyente, sombra y rayo.
         drawSpeakers(add: add, lvl: lvl, time: time)
+        if let room, showBounces { drawBounces(room, add: add, time: time) }
         drawHead(cam: cam, add: add)
 
         // Pintar de atrás hacia adelante.
@@ -164,6 +167,7 @@ struct SpatialMap3D: View {
                      with: .color(d.color))
         }
         drawLabels(ctx, cam: cam)
+        if let room, showBounces { drawBounceLabels(ctx, room: room, cam: cam) }
     }
 
     private typealias Adder = (V3, Double, Color, CGFloat) -> Void
@@ -344,6 +348,85 @@ struct SpatialMap3D: View {
             }
         }
 
+    }
+
+    // MARK: Rebotes en piso y techo
+
+    private var animatingBounces: Bool { room != nil && showBounces && selected != nil }
+
+    private struct Bounce {
+        let id: UUID
+        let isFloor: Bool
+        let source: V3, point: V3
+        let d1: Double, d2: Double, delayMs: Double
+    }
+
+    /// Fuente imagen espejada en el piso y en el techo; la recta oyente→imagen corta el plano en el punto de rebote.
+    private func bounces(_ room: RoomAcoustics) -> [Bounce] {
+        let g = RoomGeometry(room: room, speakers: speakers)
+        let ceiling = room.vaulted ? g.ceilingY + 0.6 : g.ceilingY      // mismo plano que usa el DSP
+        var out: [Bounce] = []
+        for sp in speakers where !sp.muted {
+            let s = Self.position(sp)
+            for (isFloor, plane) in [(true, g.floorY), (false, ceiling)] {
+                let image = V3(s.x, 2 * plane - s.y, s.z)
+                let t = plane / image.y
+                guard t > 0, t < 1 else { continue }
+                let p = image * t
+                let d1 = (p - s).length, d2 = p.length
+                out.append(Bounce(id: sp.id, isFloor: isFloor, source: s, point: p, d1: d1, d2: d2,
+                                  delayMs: (d1 + d2 - s.length) / 343 * 1000))
+            }
+        }
+        return out
+    }
+
+    private func drawBounces(_ room: RoomAcoustics, add: Adder, time: Double) {
+        let speed = 2.4, spacing = 4.8          // cámara lenta: un frente de onda cada 2 s
+        for b in bounces(room) {
+            let focus = b.id == selected
+            let col: Color = b.isFloor ? NT.red : .white
+            let alpha = focus ? 0.75 : (selected != nil ? 0.05 : 0.16)
+            for (a, c) in [(b.source, b.point), (b.point, V3(0, 0, 0))] {
+                let n = max(1, Int((c - a).length / 0.07))
+                for i in 0...n { add(a + (c - a) * (Double(i) / Double(n)), focus ? 0.012 : 0.008, col.opacity(alpha), focus ? 0.9 : 0.6) }
+            }
+            guard focus else { continue }
+            let total = b.d1 + b.d2
+            let phase = (time * speed).truncatingRemainder(dividingBy: spacing)
+            var s0 = phase
+            while s0 <= total {
+                for k in 0..<4 {
+                    let s = s0 - Double(k) * 0.06
+                    guard s >= 0 else { continue }
+                    let pt = s <= b.d1 ? b.source + (b.point - b.source) * (s / b.d1) : b.point * (1 - (s - b.d1) / b.d2)
+                    add(pt, 0.036 - Double(k) * 0.007, col.opacity(1 - Double(k) * 0.22), 1.6)
+                }
+                s0 += spacing
+            }
+            // Onda sobre la superficie cuando el frente la toca.
+            var age = (phase - b.d1).truncatingRemainder(dividingBy: spacing)
+            if age < 0 { age += spacing }
+            age /= speed
+            if age < 0.9 {
+                let r = 0.05 + age * 0.45
+                for i in 0..<22 {
+                    let a = Double(i) / 22 * 2 * .pi
+                    add(b.point + V3(cos(a) * r, 0, sin(a) * r), 0.014, col.opacity(0.9 * (1 - age / 0.9)), 0.9)
+                }
+            }
+            add(b.point, 0.02, col.opacity(0.9), 0.6)
+        }
+    }
+
+    private func drawBounceLabels(_ ctx: GraphicsContext, room: RoomAcoustics, cam: Camera) {
+        guard selected != nil else { return }
+        for b in bounces(room) where b.id == selected {
+            guard let pr = cam.project(b.point) else { continue }
+            let text = "\(b.isFloor ? "PISO" : "TECHO") +\(String(format: "%.1f", b.delayMs)) MS"
+            ctx.draw(Text(text).font(NT.mono(8, .bold)).foregroundColor(b.isFloor ? NT.red : .white),
+                     at: CGPoint(x: pr.point.x, y: pr.point.y + (b.isFloor ? 14 : -12)))
+        }
     }
 
     private func drawHead(cam: Camera, add: Adder) {

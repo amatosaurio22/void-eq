@@ -357,6 +357,7 @@ $('addSp').onclick = () => {
   const sp = { ...S('NUEVO', 'full', 'LR', 0, 0, 1.5), id: uid() };
   st.speakers.push(sp); selected = sp.id; markCustom(); commit();
 };
+$('bounces').onclick = e => { map.showBounces = !map.showBounces; e.target.classList.toggle('on', map.showBounces); };
 document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => map.view(b.dataset.view));
 document.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => map.zoom(+b.dataset.zoom));
 window.addEventListener('resize', drawCurve);

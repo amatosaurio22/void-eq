@@ -77,7 +77,7 @@ struct SpatialSceneEditorView: View {
         let pose = model.s.headTracking && head.connected
             ? "CABEZA \(deg(head.yaw))° / \(deg(head.pitch))° / \(deg(head.roll))°"
             : "SIN HEAD TRACKING"
-        return "\(pose) · ARRASTRÁ EL FONDO PARA ORBITAR · ARRASTRÁ UN PARLANTE PARA MOVERLO"
+        return "\(pose) · ARRASTRÁ EL FONDO PARA ORBITAR · TOCÁ UN PARLANTE PARA VER SUS REBOTES"
     }
 
     // MARK: Escenas

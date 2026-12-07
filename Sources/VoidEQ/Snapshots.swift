@@ -26,6 +26,7 @@ enum Snapshots {
         write(SpatialSceneEditorView(model: model, head: model.head),
               to: url.appendingPathComponent("scene-club-vaulted.png"))
 
+        renderBounces(to: url)
         for (name, preset) in [("map-stereo", "ESTÉREO 2.1"), ("map-71", "ENVOLVENTE 7.1"), ("map-stage", "ESCENARIO")] {
             guard let p = SpatialScenePreset.all.first(where: { $0.name == preset }) else { continue }
             var room = RoomAcoustics()
@@ -35,6 +36,16 @@ enum Snapshots {
                     .frame(width: 620, height: 460).background(NT.bg),
                   to: url.appendingPathComponent("\(name).png"))
         }
+    }
+
+    static func renderBounces(to url: URL) {
+        guard let p = SpatialScenePreset.all.first(where: { $0.name == "ESTÉREO 2.1" }) else { return }
+        var room = RoomAcoustics()
+        room.vaulted = true
+        write(SpatialMap3D(speakers: p.speakers, selected: p.speakers[1].id, headYaw: 0, headPitch: 0, headRoll: 0,
+                           level: 0, enabled: true, room: room, onSelect: { _ in }, onMove: { _, _, _ in })
+                .frame(width: 620, height: 460).background(NT.bg),
+              to: url.appendingPathComponent("map-bounces.png"))
     }
 
     private static func write<V: View>(_ view: V, to file: URL) {
