@@ -248,8 +248,8 @@ El mapa es un `Canvas` de SwiftUI, sin SceneKit ni Metal:
 Requiere Xcode Command Line Tools (Swift 5.10+) y el binario universal de [Sony Head Tracker v2.2.0](https://github.com/NicholasSlattery/sony-head-tracker/releases) (bajalo de sus releases):
 
 ```bash
-./build.sh            # beta    → build/VOID EQ Beta.app (no toca /Applications)
-./build.sh release    # release → /Applications/VOID EQ.app
+./build.sh            # instala /Applications/VOID EQ.app
+./build.sh beta       # build/VOID EQ Beta.app, para probar sin tocar la instalada
 ```
 
 La ruta del binario de Sony se puede cambiar con `SONY_HEAD_TRACKER_BIN=/ruta/al/binario ./build.sh`.

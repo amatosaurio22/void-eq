@@ -1,11 +1,11 @@
 #!/bin/zsh
 # Compila VOID EQ.
-#   ./build.sh            → beta:    build/VOID EQ Beta.app   (local.voideq.beta), no toca /Applications
-#   ./build.sh release    → release: /Applications/VOID EQ.app (local.voideq), una sola copia instalada
+#   ./build.sh            → instala /Applications/VOID EQ.app (local.voideq), una sola copia
+#   ./build.sh beta       → build/VOID EQ Beta.app (local.voideq.beta), para probar sin tocar la instalada
 set -e
 cd "$(dirname "$0")"
 
-VARIANT="${1:-beta}"
+VARIANT="${1:-release}"
 case "$VARIANT" in
   beta)    NAME="VOID EQ Beta"; BUNDLE_ID="local.voideq.beta" ;;
   release) NAME="VOID EQ";      BUNDLE_ID="local.voideq" ;;
