@@ -21,11 +21,12 @@ struct Settings: Codable, Equatable {
     var preset = "PLANO"
     var savedPresets: [SavedPreset] = []
     var invertSony = false
+    var headCalibration = HeadCalibration()
 
     private enum CodingKeys: String, CodingKey {
         case enabled, gains, eqOn, spatialOn, width, crossfeed, headTracking, headAmount, preset, savedPresets, invertSony
         case leftSpeakerAzimuth, rightSpeakerAzimuth, leftSpeakerElevation, rightSpeakerElevation
-        case speakerSceneEnabled, virtualSpeakers, scenePreset, room
+        case speakerSceneEnabled, virtualSpeakers, scenePreset, room, headCalibration
     }
 
     init() {}
@@ -52,6 +53,7 @@ struct Settings: Codable, Equatable {
         let decodedSpeakers = try c.decodeIfPresent([VirtualSpeaker].self, forKey: .virtualSpeakers) ?? VirtualSpeaker.defaults
         virtualSpeakers = Self.normalizedSpeakers(decodedSpeakers)
         room = try c.decodeIfPresent(RoomAcoustics.self, forKey: .room) ?? RoomAcoustics()
+        headCalibration = (try? c.decodeIfPresent(HeadCalibration.self, forKey: .headCalibration)) ?? HeadCalibration()
         scenePreset = String((try c.decodeIfPresent(String.self, forKey: .scenePreset) ?? SpatialScenePreset.custom).prefix(24))
         savedPresets = (try c.decodeIfPresent([SavedPreset].self, forKey: .savedPresets) ?? [])
             .filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -126,6 +128,7 @@ final class AppModel: ObservableObject {
             if Self.snapshotDir != nil { return }
             if s.enabled != oldValue.enabled { s.enabled ? engine.start() : engine.stop() }
             if s.invertSony != oldValue.invertSony { head.invertSony = s.invertSony; head.recenter() }
+            if s.headCalibration != oldValue.headCalibration { head.calibration = s.headCalibration }
             if s.headTracking != oldValue.headTracking { s.headTracking ? head.start() : head.stop() }
             if s.headAmount != oldValue.headAmount || s.spatialOn != oldValue.spatialOn {
                 pushHead(head.yaw, pitch: head.pitch, roll: head.roll)
@@ -160,6 +163,11 @@ final class AppModel: ObservableObject {
             self?.pushHead(yaw, pitch: pitch, roll: roll)
         }
         head.invertSony = s.invertSony
+        head.calibration = s.headCalibration
+        head.onCalibrated = { [weak self] cal in
+            self?.s.headCalibration = cal
+            self?.s.headAmount = 1          // calibrado 1:1: la escena queda quieta en la sala
+        }
         pushDSP()
         if Self.snapshotDir == nil {
             if s.enabled { engine.start() }

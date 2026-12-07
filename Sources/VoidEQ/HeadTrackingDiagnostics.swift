@@ -9,7 +9,7 @@ enum HeadTrackingDiagnostics {
     private static let store = HeadTrackingLogStore()
     private static let writeQueue = DispatchQueue(label: "local.voideq.head-tracking-log")
     static let fileURL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs/VOID EQ Beta-head-tracking.log")
+        .appendingPathComponent("Library/Logs/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "VOID EQ")-head-tracking.log")
 
     private static let maxFileBytes: UInt64 = 1_000_000
     nonisolated(unsafe) private static let formatter = ISO8601DateFormatter()

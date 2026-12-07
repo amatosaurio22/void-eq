@@ -27,6 +27,7 @@ enum Snapshots {
               to: url.appendingPathComponent("scene-club-vaulted.png"))
 
         renderBounces(to: url)
+        write(CalibrationPreview.screen(step: .left, live: 64, hold: 0.55), to: url.appendingPathComponent("calibration.png"))
         for (name, preset) in [("map-stereo", "ESTÉREO 2.1"), ("map-71", "ENVOLVENTE 7.1"), ("map-stage", "ESCENARIO")] {
             guard let p = SpatialScenePreset.all.first(where: { $0.name == preset }) else { continue }
             var room = RoomAcoustics()

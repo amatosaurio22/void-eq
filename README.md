@@ -232,6 +232,21 @@ python3 -m http.server 8000 --directory docs
 
 Convención: yaw positivo = giro a la izquierda, pitch positivo = mirar arriba (regla de la mano derecha). Botón **RECENTRAR** para fijar el frente.
 
+### Calibración
+
+![Calibración](docs/img/calibration.png)
+
+Cada sensor mide distinto: el sentido de los ejes puede venir invertido y los grados no siempre son reales (los Sony, por ejemplo, se quedan cortos en los giros grandes). El botón **CALIBRAR** abre un asistente de cinco pasos:
+
+1. **Frente:** quieto 1,5 s; ahí se fija el centro.
+2. **Izquierda, derecha, arriba y abajo:** girás hasta el tope cómodo de un cuello (unos 90° para cada lado, 60° arriba y 50° abajo) y sostenés 1,2 s. Un paso cuenta cuando pasás de 25° de giro (o 18° de inclinación) y te quedás quieto dentro de ±3°.
+
+Con los ángulos medidos $m$ se calcula el sentido de cada eje (el primer giro de cada eje define el signo) y un factor por lado:
+
+$$k = \mathrm{clamp}\!\left(\frac{\theta_{\text{objetivo}}}{|m|},\ 0.4,\ 2.5\right) \qquad \theta_{\text{salida}} = k_{\text{lado}}\cdot s\cdot\theta_{\text{sensor}}$$
+
+Así un giro real de 90° le llega al motor como 90° y los parlantes quedan quietos en la sala. Al terminar, **INTENSIDAD** pasa a 100 % y el resultado queda guardado en las preferencias.
+
 ## El mapa 3D
 
 El mapa es un `Canvas` de SwiftUI, sin SceneKit ni Metal:

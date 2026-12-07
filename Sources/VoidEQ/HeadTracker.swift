@@ -22,6 +22,11 @@ final class HeadTracker: NSObject, ObservableObject, CMHeadphoneMotionManagerDel
     var onOrientation: ((Double, Double, Double) -> Void)?
     /// Invierte el sentido de giro de la fuente Sony.
     var invertSony = false
+    /// Sentido y factor de cada eje, medidos con el asistente CALIBRAR.
+    var calibration = HeadCalibration()
+    var onCalibrated: ((HeadCalibration) -> Void)?
+    @Published private(set) var calSession: CalibrationSession?
+    private var lastAbs: (yaw: Double, pitch: Double, roll: Double)?
 
     private let mgr = CMHeadphoneMotionManager()
     private var motionAvailable = false
@@ -111,6 +116,18 @@ final class HeadTracker: NSObject, ObservableObject, CMHeadphoneMotionManagerDel
     }
 
     func recenter() { ref = nil }
+
+    /// Empieza el asistente: frente, izquierda, derecha, arriba y abajo.
+    func startCalibration() {
+        guard connected else { calSession = nil; return }
+        HeadTrackingDiagnostics.record("calibration started")
+        calSession = CalibrationSession()
+    }
+
+    func cancelCalibration() {
+        if calSession?.result == nil, calSession != nil { HeadTrackingDiagnostics.record("calibration cancelled") }
+        calSession = nil
+    }
 
     /// Igual que "Repair Tracker": reconecta los Sony y refresca sus servicios Bluetooth.
     func repairSony() {
@@ -207,14 +224,29 @@ final class HeadTracker: NSObject, ObservableObject, CMHeadphoneMotionManagerDel
             onYaw?(0); onOrientation?(0, 0, 0)
             return
         }
+        lastAbs = (y, p, r)
         let relYaw = Self.wrap(y - center.yaw)
         let relPitch = Self.wrap(p - center.pitch)
         let relRoll = Self.wrap(r - center.roll)
-        yaw = relYaw
-        pitch = relPitch
+        if var session = calSession, session.result == nil {
+            session.feed(yaw: relYaw * 180 / .pi, pitch: relPitch * 180 / .pi,
+                         time: ProcessInfo.processInfo.systemUptime)
+            if session.centerReady { ref = (y, p, r) }          // el paso FRENTE fija el centro
+            if let result = session.result {
+                calibration = result
+                onCalibrated?(result)
+                HeadTrackingDiagnostics.record(String(format: "calibration done; measured L=%.1f° R=%.1f° up=%.1f° down=%.1f°; factors L=%.2f R=%.2f up=%.2f down=%.2f; yawSign=%.0f pitchSign=%.0f",
+                    result.measured[0], result.measured[1], result.measured[2], result.measured[3],
+                    result.yawLeft, result.yawRight, result.pitchUp, result.pitchDown, result.yawSign, result.pitchSign))
+            }
+            calSession = session
+        }
+        let cal = calibration.apply(yaw: relYaw, pitch: relPitch)
+        yaw = cal.yaw
+        pitch = cal.pitch
         roll = relRoll
-        onYaw?(relYaw)
-        onOrientation?(relYaw, relPitch, relRoll)
+        onYaw?(cal.yaw)
+        onOrientation?(cal.yaw, cal.pitch, relRoll)
     }
 
     nonisolated func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {

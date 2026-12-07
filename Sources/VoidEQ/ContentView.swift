@@ -6,6 +6,7 @@ struct ContentView: View {
     @ObservedObject var head: HeadTracker
     @State private var showSavePreset = false
     @State private var showSpatialEditor = false
+    @State private var showCalibration = false
     @State private var showSonyRepairConfirmation = false
     @State private var presetName = ""
 
@@ -255,7 +256,7 @@ struct ContentView: View {
                 }
             }
             if model.s.headTracking && !head.connected && head.needsInputMonitoring {
-                Text("AUTORIZÁ VOID EQ BETA Y SONY-HEAD-TRACKER-MACOS EN MONITOREO DE ENTRADA")
+                Text("AUTORIZÁ VOID EQ Y SONY-HEAD-TRACKER-MACOS EN MONITOREO DE ENTRADA")
                     .font(NT.mono(6)).tracking(0.3).foregroundStyle(NT.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -286,9 +287,15 @@ struct ContentView: View {
                       enabled: model.s.spatialOn && model.s.headTracking && head.connected) {
                 model.s.headAmount = $0
             }
-            Pill(text: "RECENTRAR") { head.recenter() }
-                .opacity(model.s.headTracking && head.connected ? 1 : 0.35)
-                .disabled(!model.s.headTracking || !head.connected)
+            HStack(spacing: 8) {
+                Pill(text: "RECENTRAR") { head.recenter() }
+                Pill(text: model.s.headCalibration.isCalibrated ? "RECALIBRAR" : "CALIBRAR") { showCalibration = true }
+            }
+            .opacity(model.s.headTracking && head.connected ? 1 : 0.35)
+            .disabled(!model.s.headTracking || !head.connected)
+            .sheet(isPresented: $showCalibration) {
+                CalibrationView(head: head) { showCalibration = false }
+            }
         }
         .card()
         .sheet(isPresented: $showSpatialEditor) {
