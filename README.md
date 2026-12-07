@@ -10,6 +10,8 @@ App de macOS (14.4+) que ecualiza y espacializa **todo el audio del sistema** pa
 - **Acústica de sala**: alto de techo, techo plano o bombé, piso duro o alfombra, sala vacía o amueblada.
 - **Head tracking** con AirPods o Sony WH-1000XM5: los parlantes quedan quietos en la sala cuando girás la cabeza.
 
+**▶ Versión web:** [amatosaurio22.github.io/void-eq](https://amatosaurio22.github.io/void-eq/). Procesa el audio de otra pestaña de Chrome o Edge (YouTube, Spotify web…) con el mismo motor: EQ, escena 3D y acústica de sala, sin head tracking. Ver [Versión web](#versión-web).
+
 > El head tracking de los Sony WH-1000XM5 funciona gracias a **[Sony Head Tracker](https://github.com/NicholasSlattery/sony-head-tracker)** de **[Nicholas Slattery](https://github.com/NicholasSlattery)** (licencia MIT). Ver [Créditos](#créditos).
 
 ![Editor de escena 3D con la sala](docs/img/scene-editor.png)
@@ -199,6 +201,21 @@ $$T_{60} = 0.42 + 0.09(H-2.7) + 0.12[\text{bombé}] - 0.08[\text{alfombra}] - 0.
 $$y = \begin{cases} x & |x|\le 0.85\\ \mathrm{sgn}(x)\big[0.85 + 0.15\tanh\big(\tfrac{|x|-0.85}{0.15}\big)\big] & |x|>0.85\end{cases}$$
 
 ---
+
+## Versión web
+
+`docs/` es una versión para el navegador que se publica con GitHub Pages:
+
+- **`dsp.js`**: el mismo motor que `DSP.swift`, portado a JavaScript (EQ, crossfeed, ancho, escena 3D, fuentes imagen, FDN y soft clip). Corre dentro de un **AudioWorklet** (`worklet.js`), muestra por muestra y sin reservar memoria en el loop de audio.
+- **Captura de pestaña**: `getDisplayMedia` con `suppressLocalAudioPlayback`. La pestaña original queda en silencio y se escucha la versión procesada. Hace falta Chrome o Edge de escritorio y dejar marcado "Compartir audio de la pestaña". Safari y Firefox no dejan capturar el audio de otras pestañas, pero se puede usar **ARCHIVO** para procesar un audio local.
+- **`map3d.js`**: el mapa 3D portado a Canvas 2D, con órbita y arrastre de parlantes.
+- **Lo que no tiene**: head tracking y procesamiento de todo el sistema. Para eso está la app de Mac.
+
+Para probarla localmente:
+
+```bash
+python3 -m http.server 8000 --directory docs
+```
 
 ## Head tracking
 

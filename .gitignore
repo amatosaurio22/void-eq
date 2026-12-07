@@ -4,3 +4,4 @@ build/
 *.log
 *.log.1
 .swiftpm/
+.claude/

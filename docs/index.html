@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VOID EQ — web</title>
+<meta name="description" content="EQ y audio espacial 3D para el audio de otras pestañas del navegador.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%23000'/%3E%3Ccircle cx='8' cy='8' r='3' fill='%23D71921'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="grid-bg"></div>
+<main>
+  <header>
+    <canvas id="logo" width="420" height="60" aria-label="VOID EQ"></canvas>
+    <span id="dot" class="status-dot"></span>
+    <div class="spacer"></div>
+    <span class="label" id="status">SIN AUDIO</span>
+    <button class="pill" id="btnFile" title="Procesar un archivo de audio">ARCHIVO</button>
+    <button class="pill primary" id="btnCapture">CAPTURAR PESTAÑA</button>
+    <label class="toggle" title="Bypass"><input type="checkbox" id="power" checked><span></span></label>
+    <input type="file" id="file" accept="audio/*" hidden>
+  </header>
+
+  <p class="hint" id="hint">
+    Tocá <b>CAPTURAR PESTAÑA</b>, elegí la pestaña con música (YouTube, Spotify web, SoundCloud…) y dejá marcado
+    <b>“Compartir audio de la pestaña”</b>. Esa pestaña se silencia y la escuchás procesada acá. Funciona en Chrome y Edge de escritorio.
+  </p>
+
+  <div class="row">
+    <section class="card eq">
+      <div class="card-head">
+        <span class="idx">01</span><h2>ECUALIZADOR</h2><div class="spacer"></div>
+        <span class="label" id="preamp">PRE 0.0 DB</span>
+        <label class="toggle"><input type="checkbox" id="eqOn" checked><span></span></label>
+      </div>
+      <canvas id="curve" height="120"></canvas>
+      <div class="bands" id="bands"></div>
+      <div class="presets" id="presets"></div>
+    </section>
+
+    <section class="card spatial">
+      <div class="card-head">
+        <span class="idx">02</span><h2>ESPACIAL</h2><div class="spacer"></div>
+        <label class="toggle"><input type="checkbox" id="spatialOn" checked><span></span></label>
+      </div>
+      <div class="slider"><div class="sl-head"><span>ANCHO</span><b id="widthV">100%</b></div><input type="range" id="width" min="0" max="200" step="5"></div>
+      <div class="slider"><div class="sl-head"><span>CROSSFEED</span><b id="crossV">30%</b></div><input type="range" id="crossfeed" min="0" max="100" step="5"></div>
+      <div class="line"></div>
+      <div class="card-head small">
+        <h3>ESCENA 3D</h3><div class="spacer"></div>
+        <span class="label" id="sceneName"></span>
+        <label class="toggle"><input type="checkbox" id="sceneOn"><span></span></label>
+      </div>
+      <p class="note">Apagada: dos parlantes virtuales a ±30°. Prendida: la escena de abajo, con hasta 8 parlantes y la acústica de la sala.</p>
+    </section>
+  </div>
+
+  <section class="card scene">
+    <div class="map-wrap">
+      <div class="card-head">
+        <span class="idx">03</span><h2>MAPA 3D</h2><div class="spacer"></div>
+        <span class="label">ARRASTRÁ EL FONDO PARA ORBITAR · ARRASTRÁ UN PARLANTE PARA MOVERLO</span>
+      </div>
+      <div class="map-box">
+        <canvas id="map"></canvas>
+        <div class="map-buttons">
+          <button class="pill" data-view="3d">3D</button>
+          <button class="pill" data-view="top">ARRIBA</button>
+          <button class="pill" data-view="front">FRENTE</button>
+          <button class="pill" data-zoom="1">−</button>
+          <button class="pill" data-zoom="-1">+</button>
+        </div>
+      </div>
+    </div>
+    <aside class="side">
+      <div class="card-head small"><span class="idx">01</span><h3>ESCENAS</h3></div>
+      <div class="tiles" id="tiles"></div>
+      <div class="card-head small"><span class="idx">02</span><h3 id="spCount">PARLANTES</h3><div class="spacer"></div>
+        <button class="pill" id="addSp">+ AGREGAR</button></div>
+      <div id="spList"></div>
+      <div id="inspector" class="sub-card" hidden></div>
+      <div class="sub-card">
+        <div class="card-head small"><span class="idx">04</span><h3>ACÚSTICA DE SALA</h3><div class="spacer"></div>
+          <label class="toggle"><input type="checkbox" id="roomOn"><span></span></label></div>
+        <div id="roomCtl">
+          <div class="slider"><div class="sl-head"><span>ALTO DE TECHO</span><b id="heightV"></b></div><input type="range" id="height" min="22" max="45" step="1"></div>
+          <div class="label">TECHO</div>
+          <div class="pills" data-room="vaulted"><button class="pill" data-v="0">PLANO</button><button class="pill" data-v="1">BOMBÉ</button></div>
+          <div class="label">PISO</div>
+          <div class="pills" data-room="carpet"><button class="pill" data-v="0">DURO</button><button class="pill" data-v="1">ALFOMBRA</button></div>
+          <div class="label">MOBILIARIO</div>
+          <div class="pills" data-room="furnished"><button class="pill" data-v="0">VACÍO</button><button class="pill" data-v="1">AMUEBLADO</button></div>
+          <div class="slider"><div class="sl-head"><span>MEZCLA SALA</span><b id="mixV"></b></div><input type="range" id="mix" min="-18" max="-6" step="1"></div>
+          <p class="note">6 REFLEXIONES TEMPRANAS POR PARLANTE (FUENTES IMAGEN) + COLA DIFUSA FDN</p>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <footer>
+    <span class="label" id="sr"></span>
+    <div class="spacer"></div>
+    <a class="label" href="https://github.com/amatosaurio22/void-eq">VOID EQ PARA MAC · GITHUB</a>
+  </footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
