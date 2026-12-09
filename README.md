@@ -9,6 +9,9 @@ App de macOS (14.4+) que ecualiza y espacializa **todo el audio del sistema** pa
 - **Escena 3D**: hasta 8 parlantes virtuales (sub / woofer / medios / agudos / rango completo) con escenas listas: Estéreo 2.1, Estudio, Cine 5.1, Envolvente 7.1, Club y Escenario.
 - **Acústica de sala**: alto de techo, techo plano o bombé, piso duro o alfombra, sala vacía o amueblada.
 - **Head tracking** con AirPods o Sony WH-1000XM5: los parlantes quedan quietos en la sala cuando girás la cabeza.
+- **Barra de menús**: una versión mínima (encendido, presets, espacial, escena 3D, head tracking) con botones para abrir la ventana grande o el mapa 3D. Si cerrás la ventana, la app sigue procesando desde ahí.
+
+<img src="docs/img/menubar.png" width="320" alt="VOID EQ en la barra de menús">
 
 **▶ Versión web:** [amatosaurio22.github.io/void-eq](https://amatosaurio22.github.io/void-eq/). Procesa el audio de otra pestaña de Chrome o Edge (YouTube, Spotify web…) con el mismo motor: EQ, escena 3D y acústica de sala, sin head tracking. Ver [Versión web](#versión-web).
 
@@ -255,6 +258,8 @@ El mapa es un `Canvas` de SwiftUI, sin SceneKit ni Metal:
 - **Dibujo:** cada objeto es una nube de puntos (gabinetes, cabeza en esfera de Fibonacci, sala) que se ordena por profundidad (*painter's algorithm*).
 - **Corte arquitectónico:** las paredes del lado de la cámara no se dibujan, para ver la sala como una maqueta abierta.
 - **Arrastre:** mover un parlante desproyecta el cursor sobre su plano horizontal (intersección rayo–plano).
+- **Teclado:** las flechas mueven el parlante elegido 10 cm en planta (↑ = hacia el frente; con ⇧, 50 cm); ⌥↑/⌥↓ cambian la altura de a 5°. Esc deselecciona o cierra el editor.
+- **Sin chasquidos:** mover un parlante no reinicia filtros ni demoras. Dirección, nivel, demora y dirección de cada reflexión se deslizan hacia el valor nuevo con una constante de ~50 ms por bloque de audio, y adentro del bloque se interpolan muestra a muestra. `VOIDEQ_DSPTEST=1 .build/release/VoidEQ` lo mide: pasa un seno moviendo un parlante cada 20 ms y compara el salto máximo entre muestras con el del parlante quieto (antes ×1600, ahora ×1,2).
 
 ---
 

@@ -18,6 +18,8 @@ enum Snapshots {
                 .fixedSize(), to: url.appendingPathComponent("main.png"))
         write(SpatialSceneEditorView(model: model, head: model.head),
               to: url.appendingPathComponent("scene-editor.png"))
+        write(MenuBarView(model: model, engine: model.engine, head: model.head).fixedSize(),
+              to: url.appendingPathComponent("menubar.png"))
 
         model.s.room.vaulted = true
         model.s.room.carpet = false

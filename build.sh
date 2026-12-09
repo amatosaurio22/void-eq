@@ -33,9 +33,11 @@ if [ ! -x "$TRACKER_BIN" ]; then
   exit 1
 fi
 
-APP="build/$NAME.app"
-pkill -f "$APP/Contents/MacOS/VoidEQ" 2>/dev/null && sleep 1 || true
-rm -rf "$APP"
+# Se arma y se firma fuera del Escritorio: iCloud le agrega atributos a los archivos de build/
+# y codesign los rechaza ("resource fork, Finder information, or similar detritus").
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+APP="$STAGE/$NAME.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 cp .build/release/VoidEQ "$APP/Contents/MacOS/VoidEQ"
 cp Info.plist "$APP/Contents/Info.plist"
@@ -70,11 +72,13 @@ if [ "$VARIANT" = "release" ]; then
   pkill -f "$DEST/Contents/MacOS/VoidEQ" 2>/dev/null && sleep 1 || true
   rm -rf "$DEST"
   ditto "$APP" "$DEST"
-  "$LSREG" -u "$PWD/$APP" 2>/dev/null || true
-  rm -rf "$APP"
   "$LSREG" -f "$DEST"
   echo "OK → $DEST"
 else
-  "$LSREG" -f "$PWD/$APP"
-  echo "OK → $PWD/$APP"
+  OUT="build/$NAME.app"
+  pkill -f "$OUT/Contents/MacOS/VoidEQ" 2>/dev/null && sleep 1 || true
+  rm -rf "$OUT"; mkdir -p build
+  ditto "$APP" "$OUT"
+  "$LSREG" -f "$PWD/$OUT"
+  echo "OK → $PWD/$OUT"
 fi

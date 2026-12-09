@@ -43,6 +43,10 @@ struct CardModifier: ViewModifier {
 
 extension View {
     func card() -> some View { modifier(CardModifier()) }
+    /// Tarjeta que ocupa todo el alto de su fila en la grilla.
+    func fillCard() -> some View {
+        frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).card()
+    }
 }
 
 struct CardHeader<Trailing: View>: View {
@@ -110,7 +114,7 @@ struct EQColumn: View {
     let onChange: (Float) -> Void
 
     private let steps = 25
-    private let pitch: CGFloat = 7.5
+    var pitch: CGFloat = 7.5
     private let dot: CGFloat = 4.5
 
     var body: some View {
@@ -233,5 +237,48 @@ struct DotMeter: View {
             }
         }
         .frame(width: CGFloat(count) * 7, height: 8)
+    }
+}
+
+/// Acomoda los elementos en filas y salta de línea cuando no entran (presets).
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews)
+        let h = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1))
+        let w = rows.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width ?? w, height: h)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(width: bounds.width, subviews) {
+            var x = bounds.minX
+            for i in row.items {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(width: CGFloat, _ subviews: Subviews) -> [Row] {
+        var rows: [Row] = [Row()]
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(.unspecified)
+            let extra = rows[rows.count - 1].items.isEmpty ? size.width : size.width + spacing
+            if rows[rows.count - 1].width + extra > width, !rows[rows.count - 1].items.isEmpty {
+                rows.append(Row())
+            }
+            let add = rows[rows.count - 1].items.isEmpty ? size.width : size.width + spacing
+            rows[rows.count - 1].items.append(i)
+            rows[rows.count - 1].width += add
+            rows[rows.count - 1].height = max(rows[rows.count - 1].height, size.height)
+        }
+        return rows.filter { !$0.items.isEmpty }
     }
 }

@@ -197,6 +197,11 @@ final class DSP {
     private let spatialDelayLeft: UnsafeMutablePointer<Float>
     private let spatialDelayRight: UnsafeMutablePointer<Float>
     private var spatialDelayWrite = Array(repeating: 0, count: DSP.maxSpatialSources)
+    // Posición y nivel suavizados de cada fuente (hilo de audio): al mover un parlante
+    // el sonido se desliza en ~50 ms en vez de saltar (eso hacía los chasquidos).
+    private let srcAz: UnsafeMutablePointer<Float>, srcEl: UnsafeMutablePointer<Float>
+    private let srcG0: UnsafeMutablePointer<Float>, srcG1: UnsafeMutablePointer<Float>
+    private let srcReady: UnsafeMutablePointer<Bool>
     private let spatialDelaySize = 128
 
     // Sala
@@ -210,6 +215,11 @@ final class DSP {
     private let roomLP: UnsafeMutablePointer<Float>
     private let roomRing: UnsafeMutablePointer<Float>
     private let roomScratch: UnsafeMutablePointer<Float>
+    // Demora, nivel y dirección suavizados de cada reflexión.
+    private let tapD0: UnsafeMutablePointer<Float>, tapD1: UnsafeMutablePointer<Float>
+    private let tapG0: UnsafeMutablePointer<Float>, tapG1: UnsafeMutablePointer<Float>
+    private let tapAz: UnsafeMutablePointer<Float>, tapEl: UnsafeMutablePointer<Float>
+    private let tapReady: UnsafeMutablePointer<Bool>
     private var roomWrite = 0
     private let fdnLines: UnsafeMutablePointer<Float>
     private var fdnWrite = 0
@@ -277,7 +287,20 @@ final class DSP {
         spatialDelayLeft.initialize(repeating: 0, count: DSP.maxSpatialSources * spatialDelaySize)
         spatialDelayRight = .allocate(capacity: DSP.maxSpatialSources * spatialDelaySize)
         spatialDelayRight.initialize(repeating: 0, count: DSP.maxSpatialSources * spatialDelaySize)
+        let ns = DSP.maxSpatialSources
+        srcAz = .allocate(capacity: ns); srcAz.initialize(repeating: 0, count: ns)
+        srcEl = .allocate(capacity: ns); srcEl.initialize(repeating: 0, count: ns)
+        srcG0 = .allocate(capacity: ns); srcG0.initialize(repeating: 0, count: ns)
+        srcG1 = .allocate(capacity: ns); srcG1.initialize(repeating: 0, count: ns)
+        srcReady = .allocate(capacity: ns); srcReady.initialize(repeating: false, count: ns)
         let taps = DSP.maxSpatialSources * DSP.roomTapsPerSource
+        tapD0 = .allocate(capacity: taps); tapD0.initialize(repeating: 0, count: taps)
+        tapD1 = .allocate(capacity: taps); tapD1.initialize(repeating: 0, count: taps)
+        tapG0 = .allocate(capacity: taps); tapG0.initialize(repeating: 0, count: taps)
+        tapG1 = .allocate(capacity: taps); tapG1.initialize(repeating: 0, count: taps)
+        tapAz = .allocate(capacity: taps); tapAz.initialize(repeating: 0, count: taps)
+        tapEl = .allocate(capacity: taps); tapEl.initialize(repeating: 0, count: taps)
+        tapReady = .allocate(capacity: taps); tapReady.initialize(repeating: false, count: taps)
         roomTapPend = .allocate(capacity: taps); roomTapPend.initialize(repeating: RoomTap(), count: taps)
         roomTapCur = .allocate(capacity: taps); roomTapCur.initialize(repeating: RoomTap(), count: taps)
         let quiet = EarFeeds(left: 0, right: 0, delayLeft: 0, delayRight: 0)
@@ -301,7 +324,10 @@ final class DSP {
     }
 
     func apply(_ p: DSPParams, reset: Bool = false) {
-        let resetSpatial = p.sceneEnabled != params.sceneEnabled || p.sources != params.sources
+        // Sólo se limpian filtros y demoras si cambia la estructura de la escena; mover un
+        // parlante o cambiar su nivel no corta el audio.
+        func layout(_ ss: [SpatialDSPSource]) -> [Int] { ss.map { ($0.active ? 1 : 0) + $0.channel * 2 } }
+        let resetSpatial = p.sceneEnabled != params.sceneEnabled || layout(p.sources) != layout(params.sources)
         if p.gains != params.gains || p.eqOn != params.eqOn || preampSampleRate != sampleRate {
             preampDB = p.eqOn ? DSP.preamp(for: p.gains, sr: sampleRate) : 0
             preampSampleRate = sampleRate
@@ -534,13 +560,15 @@ final class DSP {
             guard rt.active else { continue }
             let base = (tap / DSP.roomTapsPerSource) * ringSize
             let m0 = roomMix0[tap], m1 = roomMix1[tap]
-            let xl = read(base, rt.delay + m0.delayLeft + (m1.delayLeft - m0.delayLeft) * t)
-            let xr = read(base, rt.delay + m0.delayRight + (m1.delayRight - m0.delayRight) * t)
+            let delay = tapD0[tap] + (tapD1[tap] - tapD0[tap]) * t
+            let gain = tapG0[tap] + (tapG1[tap] - tapG0[tap]) * t
+            let xl = read(base, delay + m0.delayLeft + (m1.delayLeft - m0.delayLeft) * t)
+            let xr = read(base, delay + m0.delayRight + (m1.delayRight - m0.delayRight) * t)
             let k = 1 - rt.lpA
             roomLP[tap * 2] += k * (xl - roomLP[tap * 2])
             roomLP[tap * 2 + 1] += k * (xr - roomLP[tap * 2 + 1])
-            outL += roomLP[tap * 2] * rt.gain * (m0.left + (m1.left - m0.left) * t)
-            outR += roomLP[tap * 2 + 1] * rt.gain * (m0.right + (m1.right - m0.right) * t)
+            outL += roomLP[tap * 2] * gain * (m0.left + (m1.left - m0.left) * t)
+            outR += roomLP[tap * 2 + 1] * gain * (m0.right + (m1.right - m0.right) * t)
         }
         roomWrite = (w + 1) & ringMask
 
@@ -595,6 +623,7 @@ final class DSP {
                 sceneEnabled = pSceneEnabled
                 for i in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) { roomTapCur[i] = roomTapPend[i] }
                 if !roomOn && pRoomOn {
+                    for i in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) { tapReady[i] = false }
                     for i in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource * 2) { roomLP[i] = 0 }
                     for i in 0..<(4 * DSP.fdnSize) { fdnLines[i] = 0 }
                     fdnZ = SIMD4<Float>(repeating: 0)
@@ -611,7 +640,8 @@ final class DSP {
                         spatialDelayLeft[i] = 0
                         spatialDelayRight[i] = 0
                     }
-                    for i in 0..<DSP.maxSpatialSources { spatialDelayWrite[i] = 0 }
+                    for i in 0..<DSP.maxSpatialSources { spatialDelayWrite[i] = 0; srcReady[i] = false }
+                    for i in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) { tapReady[i] = false }
                     pSpatialReset = false
                 }
                 dirty = false
@@ -680,22 +710,47 @@ final class DSP {
                                      leftAzimuth: leftAzimuth, rightAzimuth: rightAzimuth,
                                      leftElevation: leftElevation, rightElevation: rightElevation,
                                      width: speakerWidth, maxITD: maxITD)
+        let ks = min(1, Float(n) / (0.05 * sr))
+        @inline(__always) func glideAngle(_ from: Float, _ to: Float) -> Float {
+            from + remainderf(to - from, 2 * .pi) * ks
+        }
         for sourceIndex in 0..<DSP.maxSpatialSources {
             let source = spatialCur[sourceIndex]
-            if source.active {
-                spatialMix0[sourceIndex] = spatialSourceMix(source, yaw: h0, pitch: p0, roll: r0,
-                                                            width: speakerWidth, maxITD: maxITD)
-                spatialMix1[sourceIndex] = spatialSourceMix(source, yaw: h1, pitch: p1, roll: r1,
-                                                            width: speakerWidth, maxITD: maxITD)
+            guard source.active else { srcReady[sourceIndex] = false; continue }
+            if !srcReady[sourceIndex] {
+                srcAz[sourceIndex] = source.azimuth; srcEl[sourceIndex] = source.elevation
+                srcG1[sourceIndex] = source.gain; srcReady[sourceIndex] = true
             }
+            var from = source, to = source
+            from.azimuth = srcAz[sourceIndex]; from.elevation = srcEl[sourceIndex]
+            to.azimuth = remainderf(glideAngle(from.azimuth, source.azimuth), 2 * .pi)
+            to.elevation = from.elevation + (source.elevation - from.elevation) * ks
+            srcAz[sourceIndex] = to.azimuth; srcEl[sourceIndex] = to.elevation
+            srcG0[sourceIndex] = srcG1[sourceIndex]
+            srcG1[sourceIndex] += (source.gain - srcG1[sourceIndex]) * ks
+            spatialMix0[sourceIndex] = spatialSourceMix(from, yaw: h0, pitch: p0, roll: r0,
+                                                        width: speakerWidth, maxITD: maxITD)
+            spatialMix1[sourceIndex] = spatialSourceMix(to, yaw: h1, pitch: p1, roll: r1,
+                                                        width: speakerWidth, maxITD: maxITD)
         }
         if sceneEnabled && roomOn {
             for tap in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) {
                 let rt = roomTapCur[tap]
-                guard rt.active else { continue }
-                let probe = PreparedSpatialSource(active: true, azimuth: rt.azimuth, elevation: rt.elevation)
-                roomMix0[tap] = spatialSourceMix(probe, yaw: h0, pitch: p0, roll: r0, width: 1, maxITD: maxITD)
-                roomMix1[tap] = spatialSourceMix(probe, yaw: h1, pitch: p1, roll: r1, width: 1, maxITD: maxITD)
+                guard rt.active else { tapReady[tap] = false; continue }
+                if !tapReady[tap] {
+                    tapD1[tap] = rt.delay; tapG1[tap] = rt.gain
+                    tapAz[tap] = rt.azimuth; tapEl[tap] = rt.elevation; tapReady[tap] = true
+                }
+                tapD0[tap] = tapD1[tap]; tapD1[tap] += (rt.delay - tapD1[tap]) * ks
+                tapG0[tap] = tapG1[tap]; tapG1[tap] += (rt.gain - tapG1[tap]) * ks
+                let az0 = tapAz[tap], el0 = tapEl[tap]
+                let az1 = remainderf(glideAngle(az0, rt.azimuth), 2 * .pi)
+                let el1 = el0 + (rt.elevation - el0) * ks
+                tapAz[tap] = az1; tapEl[tap] = el1
+                let probe0 = PreparedSpatialSource(active: true, azimuth: az0, elevation: el0)
+                let probe1 = PreparedSpatialSource(active: true, azimuth: az1, elevation: el1)
+                roomMix0[tap] = spatialSourceMix(probe0, yaw: h0, pitch: p0, roll: r0, width: 1, maxITD: maxITD)
+                roomMix1[tap] = spatialSourceMix(probe1, yaw: h1, pitch: p1, roll: r1, width: 1, maxITD: maxITD)
             }
         }
         let invN = 1 / Float(n)
@@ -775,9 +830,10 @@ final class DSP {
                         let delayedRight = readSpatialDelay(spatialDelayRight, base: delayBase,
                                                             write: write, delay: rightDelay)
                         spatialDelayWrite[sourceIndex] = (write + 1) % spatialDelaySize
-                        sceneL += delayedLeft * source.gain * leftGain
-                        sceneR += delayedRight * source.gain * rightGain
-                        roomScratch[sourceIndex] = band * source.gain
+                        let g = srcG0[sourceIndex] + (srcG1[sourceIndex] - srcG0[sourceIndex]) * t
+                        sceneL += delayedLeft * g * leftGain
+                        sceneR += delayedRight * g * rightGain
+                        roomScratch[sourceIndex] = band * g
                     }
                     if roomOn {
                         let (roomL, roomR) = processRoom(t)

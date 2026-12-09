@@ -5,7 +5,7 @@ struct ContentView: View {
     @ObservedObject var engine: AudioEngine
     @ObservedObject var head: HeadTracker
     @State private var showSavePreset = false
-    @State private var showSpatialEditor = false
+    @Environment(\.openWindow) private var openWindow
     @State private var showCalibration = false
     @State private var showSonyRepairConfirmation = false
     @State private var presetName = ""
@@ -14,17 +14,25 @@ struct ContentView: View {
         ZStack {
             NT.bg.ignoresSafeArea()
             DotGrid().ignoresSafeArea().opacity(0.6)
+            // Tamaño fijo: ecualizador y espacial arriba, presets y head tracking abajo.
             VStack(spacing: 18) {
                 header
-                HStack(alignment: .top, spacing: 18) {
-                    eqCard.frame(width: 470)
-                    spatialCard.frame(width: 290)
+                Grid(horizontalSpacing: 18, verticalSpacing: 18) {
+                    GridRow {
+                        eqCard.frame(width: 520)
+                        spatialCard.frame(width: 300)
+                    }
+                    GridRow {
+                        presetsCard.frame(width: 520)
+                        headCard.frame(width: 300)
+                    }
                 }
                 footer
             }
             .padding(.horizontal, 26)
             .padding(.top, 34)
             .padding(.bottom, 20)
+            .fixedSize()
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSavePreset) { presetSheet }
@@ -83,42 +91,48 @@ struct ContentView: View {
             .padding(.top, -12)
             HStack(spacing: 0) {
                 ForEach(0..<DSP.bands, id: \.self) { b in
-                    EQColumn(gain: model.s.gains[b], label: DSP.labels[b], enabled: model.s.eqOn) { g in
+                    EQColumn(gain: model.s.gains[b], label: DSP.labels[b], enabled: model.s.eqOn, pitch: 11) { g in
                         model.setGain(b, g)
                     }
                     .frame(maxWidth: .infinity)
                 }
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(Preset.all) { p in
-                        Pill(text: p.name, selected: model.s.preset == p.name) { model.applyPreset(p) }
-                    }
-                    if model.s.preset == "CUSTOM" {
-                        Pill(text: "CUSTOM", selected: true) {}
-                    }
-                    if !model.s.savedPresets.isEmpty {
-                        Rectangle().fill(NT.line).frame(width: 1, height: 18).padding(.horizontal, 4)
-                        ForEach(model.s.savedPresets) { p in
-                            Pill(text: p.name, selected: model.s.preset == p.name) {
-                                model.applySavedPreset(p)
-                            }
-                            .contextMenu {
-                                Button(role: .destructive) { model.deletePreset(p) } label: {
-                                    Label("Eliminar preset", systemImage: "trash")
-                                }
+        }
+        .fillCard()
+    }
+
+    private var presetsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            CardHeader(index: "03", title: "PRESETS") {
+                Pill(text: "+ GUARDAR", selected: false) { beginSavePreset() }
+            }
+            FlowLayout(spacing: 6) {
+                ForEach(Preset.all) { p in
+                    Pill(text: p.name, selected: model.s.preset == p.name) { model.applyPreset(p) }
+                }
+                if model.s.preset == "CUSTOM" {
+                    Pill(text: "CUSTOM", selected: true) {}
+                }
+            }
+            if !model.s.savedPresets.isEmpty {
+                Text("TUS PRESETS").font(NT.mono(7, .medium)).tracking(1).foregroundStyle(NT.dim)
+                FlowLayout(spacing: 6) {
+                    ForEach(model.s.savedPresets) { p in
+                        Pill(text: p.name, selected: model.s.preset == p.name) {
+                            model.applySavedPreset(p)
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) { model.deletePreset(p) } label: {
+                                Label("Eliminar preset", systemImage: "trash")
                             }
                         }
                     }
-                    Pill(text: "+ GUARDAR", selected: false) { beginSavePreset() }
                 }
-                .padding(.vertical, 1)
+                Text("CLIC DERECHO EN UN PRESET PROPIO PARA ELIMINARLO")
+                    .font(NT.mono(7)).tracking(0.8).foregroundStyle(Color(white: 0.34))
             }
-            Text("CLIC DERECHO EN UN PRESET PROPIO PARA ELIMINARLO")
-                .font(NT.mono(7)).tracking(0.8).foregroundStyle(Color(white: 0.34))
-                .lineLimit(1).minimumScaleFactor(0.8)
         }
-        .card()
+        .fillCard()
     }
 
     private var presetSheet: some View {
@@ -229,12 +243,17 @@ struct ContentView: View {
                 Spacer()
                 NToggle(on: $model.s.speakerSceneEnabled, label: "Escena 3D")
             }
-            Pill(text: "MAPA 3D · \(model.s.scenePreset)") { showSpatialEditor = true }
+            Pill(text: "MAPA 3D · \(model.s.scenePreset)") { openWindow(id: "scene-editor") }
             DotSlider(label: "CROSSFEED", value: model.s.crossfeed, range: 0...1,
                       display: "\(Int((model.s.crossfeed * 100).rounded()))%", enabled: model.s.spatialOn) {
                 model.s.crossfeed = $0
             }
-            Rectangle().fill(NT.line).frame(height: 1)
+        }
+        .fillCard()
+    }
+
+    private var headCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("HEAD TRACKING").font(NT.mono(9, .medium)).tracking(1.5).foregroundStyle(.white)
@@ -297,10 +316,7 @@ struct ContentView: View {
                 CalibrationView(head: head) { showCalibration = false }
             }
         }
-        .card()
-        .sheet(isPresented: $showSpatialEditor) {
-            SpatialSceneEditorView(model: model, head: head)
-        }
+        .fillCard()
     }
 
     private var yawText: String {

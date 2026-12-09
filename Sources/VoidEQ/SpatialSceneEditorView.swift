@@ -6,6 +6,7 @@ struct SpatialSceneEditorView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var head: HeadTracker
     @State private var selected: UUID?
+    @FocusState private var mapFocused: Bool
 
     private var speakers: [VirtualSpeaker] { model.s.virtualSpeakers }
     private var current: VirtualSpeaker? { speakers.first { $0.id == selected } }
@@ -20,6 +21,9 @@ struct SpatialSceneEditorView: View {
                     Text(model.s.speakerSceneEnabled ? "ACTIVA" : "APAGADA")
                         .font(NT.mono(9)).tracking(1.5).foregroundStyle(NT.dim)
                     NToggle(on: $model.s.speakerSceneEnabled, label: "Escena 3D")
+                    Pill(text: "LISTO", selected: true) { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                        .padding(.leading, 6)
                 }
                 SpatialMap3D(speakers: speakers, selected: selected,
                              headYaw: model.s.headTracking ? head.yaw : 0,
@@ -28,13 +32,18 @@ struct SpatialSceneEditorView: View {
                              level: model.outLevel,
                              enabled: model.s.spatialOn && model.s.speakerSceneEnabled,
                              room: model.s.room.enabled ? model.s.room : nil,
-                             onSelect: { selected = $0 },
+                             onSelect: { selected = $0; mapFocused = true },
                              onMove: { id, az, dist in
                                  model.updateSpeaker(id) { $0.azimuth = az; $0.distanceMeters = dist }
                              })
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(white: 0.025)))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(NT.line, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .focusable()
+                    .focused($mapFocused)
+                    .focusEffectDisabled()
+                    .onKeyPress(phases: [.down, .repeat]) { handleKey($0) }
+                    .onAppear { mapFocused = true }
                 Text(footer)
                     .font(NT.mono(8)).tracking(1).foregroundStyle(Color(white: 0.4))
             }
@@ -52,14 +61,9 @@ struct SpatialSceneEditorView: View {
             }
             .frame(width: 300)
         }
-        .frame(width: 960, height: AppModel.snapshotDir != nil ? 1000 : 640)
+        .modifier(EditorFrame())
         .background(NT.bg)
         .preferredColorScheme(.dark)
-        .overlay(alignment: .topTrailing) {
-            Pill(text: "LISTO") { dismiss() }.padding(.top, 14).padding(.trailing, 20)
-                .keyboardShortcut(.defaultAction)
-                .opacity(0) // accesible por teclado (Enter); el botón visible está en el panel
-        }
     }
 
     private var sidePanel: some View {
@@ -77,18 +81,54 @@ struct SpatialSceneEditorView: View {
         let pose = model.s.headTracking && head.connected
             ? "CABEZA \(deg(head.yaw))° / \(deg(head.pitch))° / \(deg(head.roll))°"
             : "SIN HEAD TRACKING"
-        return "\(pose) · ARRASTRÁ EL FONDO PARA ORBITAR · TOCÁ UN PARLANTE PARA VER SUS REBOTES"
+        return "\(pose) · ARRASTRÁ EL FONDO PARA ORBITAR · FLECHAS MUEVEN EL PARLANTE (⇧ ×5, ⌥ ALTURA)"
+    }
+
+    // MARK: Teclado
+
+    /// ← → ↑ ↓ mueven el parlante elegido 10 cm en planta (↑ = hacia el frente); con ⇧, 50 cm.
+    /// ⌥ ↑ ↓ cambia la altura de a 5°. Esc deselecciona.
+    private func handleKey(_ press: KeyPress) -> KeyPress.Result {
+        if press.key == .escape {
+            if selected != nil { selected = nil } else { dismiss() }
+            return .handled
+        }
+        let arrows: [KeyEquivalent] = [.leftArrow, .rightArrow, .upArrow, .downArrow]
+        guard arrows.contains(press.key), !speakers.isEmpty else { return .ignored }
+        guard let id = selected, speakers.contains(where: { $0.id == id }) else {
+            selected = speakers.first?.id
+            return .handled
+        }
+        let step: Float = press.modifiers.contains(.shift) ? 0.5 : 0.1
+        model.updateSpeaker(id) { sp in
+            if press.modifiers.contains(.option) {
+                if press.key == .upArrow { sp.elevation += 5 }
+                if press.key == .downArrow { sp.elevation -= 5 }
+                return
+            }
+            let el = sp.elevation * .pi / 180
+            let h = sp.distanceMeters * cos(el)
+            let az = sp.azimuth * .pi / 180
+            var x = h * sin(az), z = -h * cos(az)
+            switch press.key {
+            case .leftArrow: x -= step
+            case .rightArrow: x += step
+            case .upArrow: z -= step
+            default: z += step
+            }
+            // Ni encima de la cabeza ni fuera del rango del motor (0,5–3 m).
+            let nh = max(0.5 * cos(el), min(3 * cos(el), hypot(x, z)))
+            sp.azimuth = atan2(x, -z) * 180 / .pi
+            sp.distanceMeters = nh / max(0.2, cos(el))
+        }
+        return .handled
     }
 
     // MARK: Escenas
 
     private var scenesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                sectionTitle("01", "ESCENAS")
-                Spacer()
-                Pill(text: "LISTO") { dismiss() }
-            }
+            sectionTitle("01", "ESCENAS")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(SpatialScenePreset.all) { preset in
                     sceneTile(preset)
@@ -134,7 +174,7 @@ struct SpatialSceneEditorView: View {
                     .opacity(speakers.count >= DSP.maxSpatialSources ? 0.35 : 1)
             }
             ForEach(speakers) { sp in
-                Button { selected = sp.id } label: {
+                Button { selected = sp.id; mapFocused = true } label: {
                     HStack(spacing: 8) {
                         Circle().fill(sp.muted ? NT.faint : (sp.id == selected ? NT.red : .white))
                             .frame(width: 6, height: 6)
@@ -299,6 +339,18 @@ private struct ScenePreviewDots: View {
                 ctx.fill(Path(ellipseIn: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)),
                          with: .color(ink))
             }
+        }
+    }
+}
+
+/// Tamaño fijo para las capturas; flexible en la ventana real.
+private struct EditorFrame: ViewModifier {
+    func body(content: Content) -> some View {
+        if AppModel.snapshotDir != nil {
+            content.frame(width: 960, height: 1000)
+        } else {
+            content.frame(minWidth: 820, idealWidth: 1180, maxWidth: .infinity,
+                          minHeight: 560, idealHeight: 760, maxHeight: .infinity)
         }
     }
 }

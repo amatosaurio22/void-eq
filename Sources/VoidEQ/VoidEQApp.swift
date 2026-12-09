@@ -20,7 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { model?.shutdown() }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Al cerrar la ventana sigue funcionando desde la barra de menús.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
 @main
@@ -28,12 +29,33 @@ struct VoidEQApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
 
+    init() {
+        // Antes de crear el modelo, para no arrancar el motor de audio.
+        if ProcessInfo.processInfo.environment["VOIDEQ_DSPTEST"] != nil { DSPSelfTest.run(); exit(0) }
+    }
+
     var body: some Scene {
-        WindowGroup("VOID EQ") {
+        Window("VOID EQ", id: "main") {
             ContentView(model: model, engine: model.engine, head: model.head)
                 .onAppear { delegate.model = model }
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
+
+        MenuBarExtra {
+            MenuBarView(model: model, engine: model.engine, head: model.head)
+                .onAppear { delegate.model = model }
+        } label: {
+            Image(systemName: model.s.enabled ? "waveform.circle.fill" : "waveform.circle")
+        }
+        .menuBarExtraStyle(.window)
+
+        // El editor 3D va en su propia ventana, redimensionable: el mapa usa todo el espacio.
+        Window("ESCENA 3D", id: "scene-editor") {
+            SpatialSceneEditorView(model: model, head: model.head)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 1180, height: 760)
     }
 }
