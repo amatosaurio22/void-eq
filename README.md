@@ -259,7 +259,7 @@ El mapa es un `Canvas` de SwiftUI, sin SceneKit ni Metal:
 - **Corte arquitectónico:** las paredes del lado de la cámara no se dibujan, para ver la sala como una maqueta abierta.
 - **Arrastre:** mover un parlante desproyecta el cursor sobre su plano horizontal (intersección rayo–plano).
 - **Teclado:** las flechas mueven el parlante elegido 10 cm en planta (↑ = hacia el frente; con ⇧, 50 cm); ⌥↑/⌥↓ cambian la altura de a 5°. Esc deselecciona o cierra el editor.
-- **Sin chasquidos:** mover un parlante no reinicia filtros ni demoras. Dirección, nivel, demora y dirección de cada reflexión se deslizan hacia el valor nuevo con una constante de ~50 ms por bloque de audio, y adentro del bloque se interpolan muestra a muestra. `VOIDEQ_DSPTEST=1 .build/release/VoidEQ` lo mide: pasa un seno moviendo un parlante cada 20 ms y compara el salto máximo entre muestras con el del parlante quieto (antes ×1600, ahora ×1,2).
+- **Sin chasquidos:** mover un parlante no reinicia filtros ni demoras. Dirección, nivel, demora y dirección de cada reflexión se deslizan hacia el valor nuevo con una constante de ~50 ms por bloque de audio, y adentro del bloque se interpolan muestra a muestra. Como la sala crece para que entren los parlantes, al moverlos también cambia el largo de las 4 líneas de la cola FDN: esas demoras se leen con interpolación fraccional y se deslizan más lento (~300 ms), porque cambiarlas rápido dentro de la realimentación ensucia. `VOIDEQ_DSPTEST=1 .build/release/VoidEQ` lo mide: pasa un seno moviendo un parlante cada 20 ms (con la sala cambiando de tamaño) y compara el salto máximo entre muestras con el del parlante quieto: antes ×1600, ahora ×1,2 sin sala y ×2,2 con sala. La versión web usa el mismo esquema (×33 → ×1,6).
 
 ---
 

@@ -226,6 +226,10 @@ final class DSP {
     private var fdnDelay = (0, 0, 0, 0), pFdnDelay = (1, 1, 1, 1)
     private var fdnG = SIMD4<Float>(repeating: 0), pFdnG = SIMD4<Float>(repeating: 0)
     private var fdnZ = SIMD4<Float>(repeating: 0)
+    // Demoras y realimentación actuales de la cola, que se deslizan hacia fdnDelay/fdnG:
+    // la sala crece con los parlantes, así que moverlos cambia el largo de las líneas.
+    private var fdnDCur = SIMD4<Float>(repeating: 1), fdnGCur = SIMD4<Float>(repeating: 0)
+    private var fdnFresh = true
     private var fdnA: Float = 0.5, pFdnA: Float = 0.5
     private var tailGain: Float = 0, pTailGain: Float = 0
     private var roomOn = false, pRoomOn = false
@@ -574,15 +578,17 @@ final class DSP {
 
         // FDN 4×4 con matriz de Householder y amortiguación de agudos por línea.
         let fs = DSP.fdnSize, fMask = fs - 1, fw = fdnWrite
-        var o = SIMD4<Float>(fdnLines[(fw - fdnDelay.0) & fMask],
-                             fdnLines[fs + ((fw - fdnDelay.1) & fMask)],
-                             fdnLines[2 * fs + ((fw - fdnDelay.2) & fMask)],
-                             fdnLines[3 * fs + ((fw - fdnDelay.3) & fMask)])
+        @inline(__always) func line(_ j: Int) -> Float {
+            let dj = fdnDCur[j], di = Int(dj), fr = dj - Float(di)
+            let a = fdnLines[j * fs + ((fw - di) & fMask)], b = fdnLines[j * fs + ((fw - di - 1) & fMask)]
+            return a + (b - a) * fr
+        }
+        var o = SIMD4<Float>(line(0), line(1), line(2), line(3))
         fdnZ += (1 - fdnA) * (o - fdnZ)
         o = fdnZ
         let half = (o[0] + o[1] + o[2] + o[3]) * 0.5
         let input = tailIn * 0.5
-        let fb = (o - SIMD4<Float>(repeating: half)) * fdnG
+        let fb = (o - SIMD4<Float>(repeating: half)) * fdnGCur
         fdnLines[fw] = input + fb[0]
         fdnLines[fs + fw] = -input + fb[1]
         fdnLines[2 * fs + fw] = input + fb[2]
@@ -627,6 +633,7 @@ final class DSP {
                     for i in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource * 2) { roomLP[i] = 0 }
                     for i in 0..<(4 * DSP.fdnSize) { fdnLines[i] = 0 }
                     fdnZ = SIMD4<Float>(repeating: 0)
+                    fdnFresh = true
                 }
                 roomOn = pRoomOn
                 fdnDelay = pFdnDelay; fdnG = pFdnG; fdnA = pFdnA; tailGain = pTailGain
@@ -734,6 +741,12 @@ final class DSP {
                                                         width: speakerWidth, maxITD: maxITD)
         }
         if sceneEnabled && roomOn {
+            let target = SIMD4<Float>(Float(fdnDelay.0), Float(fdnDelay.1), Float(fdnDelay.2), Float(fdnDelay.3))
+            if fdnFresh { fdnDCur = target; fdnGCur = fdnG; fdnFresh = false }
+            // La cola es difusa: se adapta más lento (~300 ms) para no ensuciar la realimentación.
+            let kt = min(1, Float(n) / (0.3 * sr))
+            fdnDCur += (target - fdnDCur) * kt
+            fdnGCur += (fdnG - fdnGCur) * kt
             for tap in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) {
                 let rt = roomTapCur[tap]
                 guard rt.active else { tapReady[tap] = false; continue }

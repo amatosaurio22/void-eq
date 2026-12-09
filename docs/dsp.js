@@ -115,28 +115,36 @@ export class VoidDSP {
     this.rgL = new Float32Array(CF); this.rgR = new Float32Array(CF);
     this.w = 0; this.lpL = 0; this.lpR = 0;
     // Fuentes de la escena
+    // gl/gr/dl/dr/gain son el objetivo; x0 → x1 es el tramo que suena en el bloque actual
+    // (ganancia L, ganancia R, demora L, demora R, nivel). Al mover un parlante el sonido
+    // se desliza en ~50 ms hacia el objetivo nuevo, sin saltos (eso hacía chasquidos).
     this.src = Array.from({ length: S }, () => ({
-      active: false, ch: 0, hp: null, lp: null, gain: 0,
-      gl: 0, gr: 0, dl: 0, dr: 0, pgl: 0, pgr: 0, pdl: 0, pdr: 0,
+      active: false, fresh: true, ch: 0, hp: null, lp: null, gain: 0,
+      gl: 0, gr: 0, dl: 0, dr: 0, x0: new Float64Array(5), x1: new Float64Array(5),
     }));
     this.srcState = new Float64Array(S * 8);
     this.srcBuf = new Float32Array(S * SRC_DELAY);
     this.srcW = 0;
     // Sala
-    this.taps = Array.from({ length: S * TAPS }, () => ({ active: false, dl: 1, dr: 1, gl: 0, gr: 0, a: 0 }));
+    this.taps = Array.from({ length: S * TAPS }, () => ({
+      active: false, fresh: true, dl: 1, dr: 1, gl: 0, gr: 0, a: 0,
+      x0: new Float64Array(4), x1: new Float64Array(4),
+    }));
     this.tapLP = new Float32Array(S * TAPS * 2);
     this.ring = new Float32Array(S * RING);
     this.roomScratch = new Float32Array(S);
     this.ringW = 0;
     this.fdn = new Float32Array(4 * FDN);
     this.fdnW = 0;
-    this.fdnD = new Int32Array([1, 1, 1, 1]); this.fdnG = new Float64Array(4); this.fdnA = 0;
+    // Demoras y realimentación de la cola: objetivo (fdnD/fdnG) y valor actual que se desliza
+    // (fdnDc/fdnGc). La sala crece con los parlantes, así que al moverlos cambian las demoras.
+    this.fdnD = new Float64Array([1, 1, 1, 1]); this.fdnG = new Float64Array(4); this.fdnA = 0;
+    this.fdnDc = new Float64Array([1, 1, 1, 1]); this.fdnGc = new Float64Array(4); this.fdnFresh = true;
     this.fdnZ = new Float64Array(4); this.fdnO = new Float64Array(4);
     this.roomL = 0; this.roomR = 0;
     this.tailGain = 0;
     this.roomOn = false;
     this.peakOut = 0;
-    this.blend = 1;     // 0..1 transición de ganancias/demoras de las fuentes tras un cambio
     this.setParams({});
   }
 
@@ -167,7 +175,6 @@ export class VoidDSP {
     for (let i = 0; i < MAX_SOURCES; i++) {
       const sp = P.speakers[i];
       const s = this.src[i];
-      s.pgl = s.gl; s.pgr = s.gr; s.pdl = s.dl; s.pdr = s.dr;
       if (!sp || sp.muted) { s.active = false; prepared.push(null); continue; }
       const [lo, hi] = BAND_RANGES[sp.band] ?? BAND_RANGES.full;
       const dist = Math.max(0.5, Math.min(3, sp.dist));
@@ -183,7 +190,7 @@ export class VoidDSP {
       s.dist = dist;
       const f = feeds(s.az, s.el, sp.band === 'tweeter', maxITD);
       s.gl = f.gl; s.gr = f.gr; s.dl = f.dl; s.dr = f.dr;
-      if (!wasActive) { s.pgl = s.gl; s.pgr = s.gr; s.pdl = s.dl; s.pdr = s.dr; }
+      if (!wasActive) s.fresh = true;
       prepared.push(s);
     }
     let eL = 0, eR = 0;
@@ -196,7 +203,6 @@ export class VoidDSP {
     }
     const norm = 1 / Math.sqrt(Math.max(1, eL, eR));
     for (const s of prepared) if (s) s.gain *= norm;
-    this.blend = 0;
 
     this.prepareRoom(P, prepared);
   }
@@ -205,9 +211,10 @@ export class VoidDSP {
   prepareRoom(P, prepared) {
     const sr = this.sr, room = P.room, c = 343;
     const on = P.sceneOn && room.enabled;
-    if (on && !this.roomOn) { this.tapLP.fill(0); this.fdn.fill(0); this.fdnZ.fill(0); }
+    if (on && !this.roomOn) { this.tapLP.fill(0); this.fdn.fill(0); this.fdnZ.fill(0); this.fdnFresh = true; }
+    const wasOn = this.roomOn;
     this.roomOn = on;
-    for (const t of this.taps) t.active = false;
+    for (const t of this.taps) { if (!t.active || !wasOn) t.fresh = true; t.active = false; }
     if (!on) return;
     const g = roomGeometry(room, P.speakers.filter(s => s && !s.muted));
     const W = g.W, L = g.L, floorY = g.floorY, ceilY = Math.max(0.4, g.ceilY);
@@ -277,9 +284,8 @@ export class VoidDSP {
     const cfL = this.cfL, cfR = this.cfR, rgL = this.rgL, rgR = this.rgR, mask = CF - 1;
     const cross = P.crossfeed, width = P.width, cfA = this.cfA, cfDelay = this.cfDelay;
     const scene = P.sceneOn, roomOn = this.roomOn, vs = this.vs;
-    const src = this.src, st = this.srcState, sb = this.srcBuf;
-    const b0 = this.blend, b1 = Math.min(1, b0 + n / (0.03 * this.sr));
-    this.blend = b1;
+    const src = this.src, sb = this.srcBuf;
+    if (P.spatialOn && scene) this.glide(n);
     let peak = this.peakOut * 0.9;
 
     const readFrac = (buf, delay) => {
@@ -319,7 +325,7 @@ export class VoidDSP {
 
         if (scene) {
           const mono = (l + r) * 0.5, inLs = l, inRs = r;
-          const t = b0 + (b1 - b0) * (i / n);
+          const t = i / n;
           let sL = 0, sR = 0;
           const sw = this.srcW;
           for (let si = 0; si < MAX_SOURCES; si++) {
@@ -332,14 +338,16 @@ export class VoidDSP {
             if (s.lp) { x = this.bq(x, s.lp, o + 4); x = this.bq(x, s.lp, o + 6); }
             const base = si * SRC_DELAY;
             sb[base + sw] = x;
-            const dl = s.pdl + (s.dl - s.pdl) * t, dr = s.pdr + (s.dr - s.pdr) * t;
-            const gl = s.pgl + (s.gl - s.pgl) * t, gr = s.pgr + (s.gr - s.pgr) * t;
-            sL += this.readSrc(base, sw, dl) * s.gain * gl;
-            sR += this.readSrc(base, sw, dr) * s.gain * gr;
-            this.roomScratch[si] = x * s.gain;
+            const a0 = s.x0, a1 = s.x1;
+            const gl = a0[0] + (a1[0] - a0[0]) * t, gr = a0[1] + (a1[1] - a0[1]) * t;
+            const dl = a0[2] + (a1[2] - a0[2]) * t, dr = a0[3] + (a1[3] - a0[3]) * t;
+            const g = a0[4] + (a1[4] - a0[4]) * t;
+            sL += this.readSrc(base, sw, dl) * g * gl;
+            sR += this.readSrc(base, sw, dr) * g * gr;
+            this.roomScratch[si] = x * g;
           }
           this.srcW = (sw + 1) & (SRC_DELAY - 1);
-          if (roomOn) { this.processRoom(); sL += this.roomL; sR += this.roomR; }
+          if (roomOn) { this.processRoom(t); sL += this.roomL; sR += this.roomR; }
           l = sL; r = sR;
         } else {
           // Dos parlantes virtuales a ±30° con nivel y demora interaural.
@@ -356,6 +364,37 @@ export class VoidDSP {
       if (a > peak) peak = a;
     }
     this.peakOut = peak;
+  }
+
+  /** Avanza cada fuente y cada reflexión ~50 ms hacia su objetivo (una vez por bloque). */
+  glide(n) {
+    const k = Math.min(1, n / (0.05 * this.sr));
+    for (const s of this.src) {
+      if (!s.active) continue;
+      const a0 = s.x0, a1 = s.x1;
+      if (s.fresh) { a1[0] = s.gl; a1[1] = s.gr; a1[2] = s.dl; a1[3] = s.dr; a1[4] = s.gain; s.fresh = false; }
+      a0.set(a1);
+      a1[0] += (s.gl - a1[0]) * k; a1[1] += (s.gr - a1[1]) * k;
+      a1[2] += (s.dl - a1[2]) * k; a1[3] += (s.dr - a1[3]) * k;
+      a1[4] += (s.gain - a1[4]) * k;
+    }
+    if (!this.roomOn) return;
+    const Dc = this.fdnDc, Gc = this.fdnGc;
+    if (this.fdnFresh) { Dc.set(this.fdnD); Gc.set(this.fdnG); this.fdnFresh = false; }
+    // La cola es difusa: se adapta más lento (~300 ms) para no ensuciar la realimentación.
+    const kt = Math.min(1, n / (0.3 * this.sr));
+    for (let j = 0; j < 4; j++) {
+      Dc[j] += (this.fdnD[j] - Dc[j]) * kt;
+      Gc[j] += (this.fdnG[j] - Gc[j]) * kt;
+    }
+    for (const t of this.taps) {
+      if (!t.active) continue;
+      const a0 = t.x0, a1 = t.x1;
+      if (t.fresh) { a1[0] = t.gl; a1[1] = t.gr; a1[2] = t.dl; a1[3] = t.dr; t.fresh = false; }
+      a0.set(a1);
+      a1[0] += (t.gl - a1[0]) * k; a1[1] += (t.gr - a1[1]) * k;
+      a1[2] += (t.dl - a1[2]) * k; a1[3] += (t.dr - a1[3]) * k;
+    }
   }
 
   bq(x, c, o) {
@@ -375,7 +414,7 @@ export class VoidDSP {
   }
 
   /** Reflexiones tempranas (taps de fuentes imagen) + cola difusa FDN 4×4 Householder. */
-  processRoom() {
+  processRoom(tt) {
     const ring = this.ring, w = this.ringW, rm = RING - 1;
     let tailIn = 0;
     for (let si = 0; si < MAX_SOURCES; si++) {
@@ -389,24 +428,29 @@ export class VoidDSP {
       const t = this.taps[k];
       if (!t.active) continue;
       const base = ((k / TAPS) | 0) * RING;
-      let d = t.dl | 0, fr = t.dl - d;
+      const x0 = t.x0, x1 = t.x1;
+      const tdl = x0[2] + (x1[2] - x0[2]) * tt, tdr = x0[3] + (x1[3] - x0[3]) * tt;
+      let d = tdl | 0, fr = tdl - d;
       let a = ring[base + ((w - d) & rm)], b = ring[base + ((w - d - 1) & rm)];
       const xl = a + (b - a) * fr;
-      d = t.dr | 0; fr = t.dr - d;
+      d = tdr | 0; fr = tdr - d;
       a = ring[base + ((w - d) & rm)]; b = ring[base + ((w - d - 1) & rm)];
       const xr = a + (b - a) * fr;
       const kk = 1 - t.a;
       lp[k * 2] += kk * (xl - lp[k * 2]);
       lp[k * 2 + 1] += kk * (xr - lp[k * 2 + 1]);
-      outL += lp[k * 2] * t.gl;
-      outR += lp[k * 2 + 1] * t.gr;
+      outL += lp[k * 2] * (x0[0] + (x1[0] - x0[0]) * tt);
+      outR += lp[k * 2 + 1] * (x0[1] + (x1[1] - x0[1]) * tt);
     }
     this.ringW = (w + 1) & rm;
 
-    const f = this.fdn, fm = FDN - 1, fw = this.fdnW, D = this.fdnD, Z = this.fdnZ, G = this.fdnG, A = 1 - this.fdnA;
+    const f = this.fdn, fm = FDN - 1, fw = this.fdnW, D = this.fdnDc, Z = this.fdnZ, G = this.fdnGc, A = 1 - this.fdnA;
     const o = this.fdnO;
-    o[0] = f[(fw - D[0]) & fm]; o[1] = f[FDN + ((fw - D[1]) & fm)];
-    o[2] = f[2 * FDN + ((fw - D[2]) & fm)]; o[3] = f[3 * FDN + ((fw - D[3]) & fm)];
+    for (let j = 0; j < 4; j++) {
+      const dj = D[j], di = dj | 0, fr = dj - di, off = j * FDN;
+      const a = f[off + ((fw - di) & fm)], b = f[off + ((fw - di - 1) & fm)];
+      o[j] = a + (b - a) * fr;
+    }
     for (let j = 0; j < 4; j++) { Z[j] += A * (o[j] - Z[j]); o[j] = Z[j]; }
     const half = (o[0] + o[1] + o[2] + o[3]) * 0.5, inp = tailIn * 0.5;
     f[fw] = inp + (o[0] - half) * G[0];

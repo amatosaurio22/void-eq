@@ -30,6 +30,10 @@ enum DSPSelfTest {
                     let t = Float(b) / Float(blocks)
                     p.sources[0].azimuth = -0.5 + 1.6 * sinf(t * 9)
                     p.sources[0].distanceMeters = 1.5 + 0.9 * sinf(t * 5)
+                    // Como en la app: la sala crece para que entre el parlante.
+                    let d = p.sources[0].distanceMeters, az = p.sources[0].azimuth
+                    p.room.halfWidth = max(2.5, abs(d * sinf(az)) + 0.6)
+                    p.room.halfLength = max(3, abs(d * cosf(az)) + 0.6)
                     dsp.apply(p)
                 }
                 for i in 0..<block {
