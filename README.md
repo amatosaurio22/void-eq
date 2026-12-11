@@ -9,11 +9,14 @@ App de macOS (14.4+) que ecualiza y espacializa **todo el audio del sistema** pa
 - **Escena 3D**: hasta 8 parlantes virtuales (sub / woofer / medios / agudos / rango completo) con escenas listas: Estéreo 2.1, Estudio, Cine 5.1, Envolvente 7.1, Club y Escenario.
 - **Acústica de sala**: alto de techo, techo plano o bombé, piso duro o alfombra, sala vacía o amueblada.
 - **Head tracking** con AirPods o Sony WH-1000XM5: los parlantes quedan quietos en la sala cuando girás la cabeza.
+- **Modelo de cabeza** (sombra de Brown–Duda + ITD de Woodworth) con **INTENSIDAD 3D** de 0 a 200 %, y calibración del head tracking.
+- **Opciones avanzadas**, cada una con su consumo de CPU medido en tu Mac: HRTF medidas (SADIE II), directividad de parlantes, distancia real, cola binaural, predicción de giro y corrección para Sony WH-1000XM5 (AutoEq). Ver [Opciones avanzadas](#opciones-avanzadas-editor-3d--05-avanzado).
+- **Sin saturar ni chasquear**: nivel de escena por suma coherente, limitador a −1 dBFS y todos los cambios (parlantes, sala, giro) se deslizan.
 - **Barra de menús**: una versión mínima (encendido, presets, espacial, escena 3D, head tracking) con botones para abrir la ventana grande o el mapa 3D. Si cerrás la ventana, la app sigue procesando desde ahí.
 
 <img src="docs/img/menubar.png" width="320" alt="VOID EQ en la barra de menús">
 
-**▶ Versión web:** [amatosaurio22.github.io/void-eq](https://amatosaurio22.github.io/void-eq/). Procesa el audio de otra pestaña de Chrome o Edge (YouTube, Spotify web…) con el mismo motor: EQ, escena 3D y acústica de sala, sin head tracking. Ver [Versión web](#versión-web).
+**▶ Versión web:** [amatosaurio22.github.io/void-eq](https://amatosaurio22.github.io/void-eq/). Procesa el audio de otra pestaña de Chrome o Edge (YouTube, Spotify web…) con el mismo motor: EQ, escena 3D, modelo de cabeza y acústica de sala; sin head tracking ni las opciones avanzadas. Ver [Versión web](#versión-web).
 
 > El head tracking de los Sony WH-1000XM5 funciona gracias a **[Sony Head Tracker](https://github.com/NicholasSlattery/sony-head-tracker)** de **[Nicholas Slattery](https://github.com/NicholasSlattery)** (licencia MIT). Ver [Créditos](#créditos).
 
@@ -103,9 +106,9 @@ Para que el parlante quede **quieto en la sala**, se le aplica la rotación **in
 
 $$\vec v' = R_{\text{roll}}(-r)\,R_{\text{pitch}}(-p)\,R_{\text{yaw}}(-y)\,\vec v,\qquad \theta' = \mathrm{atan2}(v'_x, -v'_z),\qquad \phi' = \arcsin v'_y$$
 
-#### Opciones avanzadas (editor 3D → 05 AVANZADO)
+## Opciones avanzadas (editor 3D → 05 AVANZADO)
 
-**Nivel de la escena.** Con música todos los parlantes reproducen casi lo mismo (sobre todo los graves) y en cada oído se suman en fase: normalizar por energía dejaba CINE 5.1 unos 6 dB por encima del audio sin procesar y saturaba. Ahora las ganancias también se limitan por la suma coherente en graves y medios ($\sum g \cdot 0.707 \le 1$), y a la salida hay un limitador enlazado (ataque instantáneo, liberación 150 ms, −1 dBFS) antes del soft clip. Con ruido grave fuerte a −1 dBFS: 53 210 muestras saturando → 0.
+<img src="docs/img/advanced.png" width="372" alt="Panel 05 AVANZADO con el consumo medido de cada opción">
 
 Vienen apagadas. Cada una muestra cuánto CPU suma, **medido en tu Mac** con la escena que tenés (se procesa audio de prueba en una instancia aparte del DSP); arriba se ve el consumo en vivo.
 
@@ -120,7 +123,15 @@ Vienen apagadas. Cada una muestra cuánto CPU suma, **medido en tu Mac** con la 
 
 El campo cercano y el filtro de aire se deslizan como la posición: moviendo un parlante con las opciones prendidas el test de chasquidos sigue en ×1.2.
 
-## Cabeza esférica: sombra de agudos + ITD (sin HRTF)
+![Directividad de parlantes por tipo](docs/img/directivity.svg)
+
+### Nivel de la escena y saturación
+
+Con música todos los parlantes reproducen casi lo mismo (sobre todo los graves) y en cada oído se suman en fase: normalizar por energía dejaba CINE 5.1 unos 6 dB por encima del audio sin procesar y saturaba. Ahora las ganancias también se limitan por la suma coherente en graves y medios ($\sum g \cdot 0.707 \le 1$), y a la salida hay un limitador enlazado (ataque instantáneo, liberación 150 ms, −1 dBFS) antes del soft clip. Con ruido grave fuerte a −1 dBFS: 53 210 muestras saturando → 0.
+
+![Nivel de la escena CINE 5.1 antes y después](docs/img/saturation.svg)
+
+## Cabeza esférica: sombra de agudos + ITD (modo por defecto)
 
 En vez de convolucionar con HRTFs se usa el modelo de **cabeza esférica de Brown y Duda** (1998), que reproduce lo que hace la cabeza real: los **graves** la rodean y llegan casi iguales a los dos oídos, y la cabeza solo hace sombra sobre los **agudos**.
 
@@ -146,6 +157,10 @@ Nivel de una fuente sola en cada oído (medido con `VOIDEQ_DSPTEST=1`):
 | 90° (derecha) | −3.1 / −2.8 dB | −9.2 / +1.1 dB | −13.2 / +5.3 dB |
 | 170° | −4.1 / −4.1 dB | −9.9 / −6.6 dB | −15.6 / −10.2 dB |
 | 180° (atrás) | −4.1 / −4.1 dB | −8.0 / −8.0 dB | −12.7 / −12.7 dB |
+
+![Agudos en cada oído según el ángulo: esfera al 100 %, al 200 % y HRTF medidas](docs/img/ears.svg)
+
+Con **HRTF MEDIDAS** el oído del lado opuesto tiene muescas profundas que cambian con el ángulo (la oreja y la cabeza real), y de espaldas los agudos bajan en los dos oídos: es lo que la esfera no puede imitar.
 
 El modelo anterior era un paneo de volumen ($\sin\theta'$ con ley *equal-power*): daba lo mismo de frente que de espaldas, al girar un poco de espaldas subía el volumen de un oído en todas las frecuencias, y a 90° el otro oído quedaba en silencio.
 
@@ -325,6 +340,8 @@ En modo captura la app no toca el audio, el head tracking ni las preferencias: r
 
 - **[Sony Head Tracker](https://github.com/NicholasSlattery/sony-head-tracker)**, de [Nicholas Slattery](https://github.com/NicholasSlattery) y sus contribuidores (MIT). Es el que lee los sensores de movimiento de los Sony WH-1000XM5. VOID EQ empaqueta su ejecutable de macOS sin cambios y solo escucha la orientación que manda por UDP local. La licencia completa está en [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) y también va dentro de la app, en `Contents/Resources`.
   Si te sirve el head tracking con tus Sony, dale una ⭐ a [su repo](https://github.com/NicholasSlattery/sony-head-tracker).
+- **[SADIE II](https://zenodo.org/records/12092466)** (AudioLab, University of York, Apache 2.0): las HRTF de HRTF MEDIDAS son las del sujeto D2, convertidas como explica [Resources/README-HRTF.md](Resources/README-HRTF.md).
+- **[AutoEq](https://github.com/jaakkopasanen/AutoEq)** de Jaakko Pasanen (MIT), con la medición de oratory1990: el perfil de CORRECCIÓN SONY WH-1000XM5.
 
 ## Referencias
 
@@ -334,3 +351,6 @@ En modo captura la app no toca el audio, el head tracking ni las preferencias: r
 - Lord Rayleigh — *Duplex theory* (ITD/ILD), 1907.
 - C. P. Brown, R. O. Duda — *A structural model for binaural sound synthesis*, IEEE Trans. Speech and Audio Processing, 1998.
 - R. S. Woodworth — *Experimental Psychology*, 1938 (ITD de una cabeza esférica).
+- C. Armstrong, L. Thresh, D. Murphy, G. Kearney — *A Perceptual Evaluation of Individual and Non-Individual HRTFs: A Case Study of the SADIE II Database*, Applied Sciences 8(11):2029, 2018.
+- M. R. Schroeder — *Natural sounding artificial reverberation*, JAES 1962 (allpass de la cola binaural).
+- D. S. Brungart, W. M. Rabinowitz — *Auditory localization of nearby sources: head-related transfer functions*, JASA 1999 (campo cercano).

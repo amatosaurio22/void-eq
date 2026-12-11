@@ -57,6 +57,7 @@ enum DSPSelfTest {
         hrtfCheck()
         loudness()
         directivityCheck()
+        if ProcessInfo.processInfo.environment["VOIDEQ_CSV"] != nil { curves() }
         for (room, opts) in [(false, false), (true, false), (false, true), (true, true)] {
             let still = measure(moving: false, room: room, opts: opts), move = measure(moving: true, room: room, opts: opts)
             print(String(format: "opciones=%@ sala=%@  quieto=%.5f  moviendo=%.5f  (×%.1f)", opts ? "sí" : "no", room ? "sí" : "no",
@@ -351,5 +352,17 @@ enum DSPSelfTest {
         }
         let a = worst(false), b = worst(true)
         print(String(format: "girando el parlante: quieto=%.4f girando=%.4f (×%.2f)", a, b, b / a))
+    }
+
+    /// Curvas para los gráficos del README: agudos (6 kHz) por oído de 0° a 180° en 3 modos.
+    static func curves() {
+        for (name, hrtf, st) in [("esfera100", false, Float(1)), ("esfera200", false, Float(2)), ("hrtf", true, Float(1))] {
+            for deg in stride(from: 0, through: 180, by: 10) {
+                var q = DSPParams(); q.sceneEnabled = true; q.crossfeed = 0; q.hrtf = hrtf; q.strength = st
+                q.sources = [SpatialDSPSource(active: true, azimuth: Float(deg) * .pi / 180, distanceMeters: 1.2)]
+                let hi = measure(q, freq: 6000)
+                print(String(format: "CSV,%@,%d,%.2f,%.2f", name, deg, hi.0, hi.1))
+            }
+        }
     }
 }

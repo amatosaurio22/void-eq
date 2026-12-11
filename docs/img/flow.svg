@@ -1,58 +1,61 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 500" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
   <defs>
     <pattern id="g" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#1c1c1c"/></pattern>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#888"/></marker>
   </defs>
-  <rect width="1000" height="400" fill="#000"/><rect width="1000" height="400" fill="url(#g)"/>
+  <rect width="1000" height="500" fill="#000"/><rect width="1000" height="500" fill="url(#g)"/>
   <style>
     .b{fill:#0d0d0d;stroke:#2a2a2a;stroke-width:1.5}
     .r{fill:#0d0d0d;stroke:#D71921;stroke-width:1.5}
     .t{fill:#fff;font-size:13px;font-weight:700;letter-spacing:1.5px}
     .s{fill:#8a8a8a;font-size:10px;letter-spacing:1px}
+    .o{fill:#E5333B;font-size:10px;letter-spacing:1px}
     .n{fill:#D71921;font-size:11px}
     .l{stroke:#888;stroke-width:1.5;fill:none;marker-end:url(#a)}
   </style>
   <text x="30" y="40" class="t" style="font-size:16px">FLUJO DE SEÑAL</text>
-  <text x="30" y="60" class="s">TODO CORRE EN EL HILO DE AUDIO · SIN RESERVAR MEMORIA · TRYLOCK PARA LEER PARÁMETROS</text>
+  <text x="30" y="60" class="s">TODO CORRE EN EL HILO DE AUDIO · SIN RESERVAR MEMORIA · TRYLOCK PARA LEER PARÁMETROS · <tspan class="o">ROJO = OPCIÓN DE 05 AVANZADO</tspan></text>
 
-  <rect x="30" y="100" width="150" height="70" rx="12" class="b"/>
-  <text x="45" y="125" class="n">01</text><text x="45" y="145" class="t">PROCESS TAP</text><text x="45" y="160" class="s">AUDIO DEL SISTEMA</text>
+  <rect x="30" y="90" width="140" height="62" rx="12" class="b"/>
+  <text x="44" y="112" class="n">01</text><text x="44" y="130" class="t">PROCESS TAP</text><text x="44" y="144" class="s">AUDIO DEL SISTEMA</text>
+  <rect x="200" y="90" width="140" height="62" rx="12" class="b"/>
+  <text x="214" y="112" class="n">02</text><text x="214" y="130" class="t">PREAMP + EQ</text><text x="214" y="144" class="s">10 BIQUADS RBJ</text>
+  <rect x="370" y="90" width="140" height="62" rx="12" class="b"/>
+  <text x="384" y="112" class="n">03</text><text x="384" y="130" class="t">CROSSFEED</text><text x="384" y="144" class="s">LP 700 HZ · 0.3 MS</text>
+  <rect x="540" y="90" width="140" height="62" rx="12" class="b"/>
+  <text x="554" y="112" class="n">04</text><text x="554" y="130" class="t">ANCHO M/S</text><text x="554" y="144" class="s">S × ANCHO</text>
+  <path d="M170,121 H198" class="l"/><path d="M340,121 H368" class="l"/><path d="M510,121 H538" class="l"/>
 
-  <rect x="220" y="100" width="150" height="70" rx="12" class="b"/>
-  <text x="235" y="125" class="n">02</text><text x="235" y="145" class="t">PREAMP + EQ</text><text x="235" y="160" class="s">10 BIQUADS RBJ</text>
+  <rect x="30" y="185" width="460" height="180" rx="12" class="b"/>
+  <text x="46" y="210" class="t">05 · ESCENA 3D (×8 FUENTES)</text>
+  <text x="46" y="232" class="s">CANAL L / R / L+R · CROSSOVER LR4 POR BANDA</text>
+  <text x="46" y="250" class="s">NIVEL NORMALIZADO POR ENERGÍA Y POR SUMA COHERENTE</text>
+  <text x="46" y="268" class="s">ROTACIÓN DE CABEZA (YAW/PITCH/ROLL, CAMINO CORTO)</text>
+  <text x="46" y="286" class="s">CABEZA: ESFERA BROWN–DUDA + ITD WOODWORTH · INTENSIDAD 0–200%</text>
+  <text x="46" y="304" class="o">  Ó HRTF MEDIDAS SADIE II (160 COEF., 4 DIRECCIONES, FUNDIDO)</text>
+  <text x="46" y="322" class="o">DIRECTIVIDAD ((1+COS θ)/2)^B · AIRE + CAMPO CERCANO</text>
+  <text x="46" y="340" class="s">POSICIÓN, NIVEL Y FILTROS SE DESLIZAN EN ~50 MS (SIN CLICS)</text>
 
-  <rect x="410" y="100" width="150" height="70" rx="12" class="b"/>
-  <text x="425" y="125" class="n">03</text><text x="425" y="145" class="t">CROSSFEED</text><text x="425" y="160" class="s">LP 700 HZ · 0.3 MS</text>
+  <rect x="520" y="185" width="450" height="180" rx="12" class="b"/>
+  <text x="536" y="210" class="t">06 · ACÚSTICA DE SALA</text>
+  <text x="536" y="232" class="s">FUENTES IMAGEN: PISO, TECHO, 4 PAREDES (+2 SI ES BOMBÉ)</text>
+  <text x="536" y="250" class="s">ABSORCIÓN POR SUPERFICIE · CADA REBOTE GIRA CON LA CABEZA</text>
+  <text x="536" y="268" class="o">DIRECTIVIDAD: EJE ESPEJADO EN CADA SUPERFICIE</text>
+  <text x="536" y="286" class="s">COLA: FDN 4×4 HOUSEHOLDER (DEMORAS SE DESLIZAN 300 MS)</text>
+  <text x="536" y="304" class="o">COLA BINAURAL: GRAVES COHERENTES + 4 ALLPASS</text>
+  <path d="M610,152 V170 H260 V183" class="l"/><path d="M490,275 H518" class="l"/>
 
-  <rect x="600" y="100" width="150" height="70" rx="12" class="b"/>
-  <text x="615" y="125" class="n">04</text><text x="615" y="145" class="t">ANCHO M/S</text><text x="615" y="160" class="s">S × ANCHO</text>
+  <rect x="30" y="400" width="200" height="62" rx="12" class="r"/>
+  <text x="44" y="422" class="n">07</text><text x="44" y="440" class="t">CORRECCIÓN XM5</text><text x="44" y="454" class="s">AUTOEQ · 10 BIQUADS</text>
+  <rect x="260" y="400" width="200" height="62" rx="12" class="b"/>
+  <text x="274" y="422" class="n">08</text><text x="274" y="440" class="t">LIMITADOR</text><text x="274" y="454" class="s">−1 DBFS · LIBERA 150 MS</text>
+  <rect x="490" y="400" width="140" height="62" rx="12" class="b"/>
+  <text x="504" y="422" class="n">09</text><text x="504" y="440" class="t">SOFT CLIP</text><text x="504" y="454" class="s">TANH &gt; 0.85</text>
+  <path d="M560,365 V385 H130 V398" class="l"/><path d="M230,431 H258" class="l"/><path d="M460,431 H488" class="l"/>
 
-  <rect x="790" y="100" width="140" height="70" rx="12" class="b"/>
-  <text x="805" y="125" class="n">07</text><text x="805" y="145" class="t">SOFT CLIP</text><text x="805" y="160" class="s">TANH &gt; 0.85</text>
-
-  <path d="M180,135 H215" class="l"/><path d="M370,135 H405" class="l"/><path d="M560,135 H595" class="l"/>
-
-  <rect x="370" y="230" width="300" height="130" rx="12" class="r"/>
-  <text x="385" y="255" class="n">05 · ESCENA 3D (×8 FUENTES)</text>
-  <text x="385" y="280" class="s">CANAL L / R / L+R</text>
-  <text x="385" y="298" class="s">CROSSOVER LR4 POR BANDA</text>
-  <text x="385" y="316" class="s">ROTACIÓN DE CABEZA (YAW/PITCH/ROLL)</text>
-  <text x="385" y="334" class="s">ILD (PAN EQUAL-POWER) + ITD ≤ 0.65 MS</text>
-  <text x="385" y="352" class="s">ATENUACIÓN 1.2 / DISTANCIA</text>
-
-  <rect x="690" y="230" width="290" height="130" rx="12" class="r"/>
-  <text x="705" y="255" class="n">06 · ACÚSTICA DE SALA</text>
-  <text x="705" y="280" class="s">FUENTES IMAGEN: PISO, TECHO, 4 PAREDES</text>
-  <text x="705" y="298" class="s">(+2 MICRO-REBOTES SI ES BOMBÉ)</text>
-  <text x="705" y="316" class="s">FILTRO DE ABSORCIÓN POR SUPERFICIE</text>
-  <text x="705" y="334" class="s">CADA REBOTE GIRA CON LA CABEZA</text>
-  <text x="705" y="352" class="s">COLA: FDN 4×4 HOUSEHOLDER</text>
-
-  <path d="M675,170 V200 H520 V225" class="l"/>
-  <path d="M670,295 H685" class="l"/>
-  <path d="M860,230 V175" class="l"/>
-  <text x="30" y="300" class="s">HEAD TRACKING</text>
-  <text x="30" y="318" class="s">AIRPODS · CMHeadphoneMotionManager</text>
-  <text x="30" y="336" class="s">SONY XM5 · BRIDGE UDP 127.0.0.1:14243</text>
-  <path d="M300,315 H365" class="l" style="stroke:#D71921"/>
+  <rect x="660" y="400" width="310" height="76" rx="12" class="b"/>
+  <text x="674" y="422" class="t">HEAD TRACKING</text>
+  <text x="674" y="440" class="s">AIRPODS · SONY XM5 · ROTA ESCENA Y SALA</text>
+  <text x="674" y="454" class="s">SUAVIZADO 90 MS POR EL CAMINO CORTO</text><text x="674" y="468" class="o">PREDICCIÓN: 45 MS + ADELANTO</text>
+  <path d="M900,400 V367" class="l"/>
 </svg>

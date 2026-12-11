@@ -29,6 +29,12 @@ enum Snapshots {
               to: url.appendingPathComponent("scene-club-vaulted.png"))
 
         renderBounces(to: url)
+        // Panel de opciones avanzadas con el consumo medido en esta máquina.
+        model.s.room.enabled = true
+        model.s.hrtf = true; model.s.directivity = true; model.s.binauralTail = true
+        model.optionCosts = DSPBench.costs(for: model.dspParams())
+        write(AdvancedOptionsPanel(model: model).frame(width: 340).padding(16).background(NT.bg),
+              to: url.appendingPathComponent("advanced.png"))
         write(CalibrationPreview.screen(step: .left, live: 64, hold: 0.55), to: url.appendingPathComponent("calibration.png"))
         for (name, preset) in [("map-stereo", "ESTÉREO 2.1"), ("map-71", "ENVOLVENTE 7.1"), ("map-stage", "ESCENARIO")] {
             guard let p = SpatialScenePreset.all.first(where: { $0.name == preset }) else { continue }

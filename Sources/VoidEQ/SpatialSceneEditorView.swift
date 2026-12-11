@@ -72,7 +72,7 @@ struct SpatialSceneEditorView: View {
             speakersSection
             if let sp = current { inspector(sp) }
             roomSection
-            advancedSection
+            AdvancedOptionsPanel(model: model)
         }
         .padding(20)
     }
@@ -296,71 +296,6 @@ struct SpatialSceneEditorView: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(NT.line, lineWidth: 1))
     }
 
-    // MARK: Avanzado
-
-    /// Opciones que suman realismo a cambio de CPU; el costo se mide en esta Mac con la escena actual.
-    private var advancedSection: some View {
-        let c = model.optionCosts
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                sectionTitle("05", "AVANZADO")
-                Spacer()
-                Text(String(format: "AHORA %.1f%% CPU", model.dspLoad * 100))
-                    .font(NT.mono(8)).tracking(1).foregroundStyle(NT.dim)
-            }
-            optionRow("HRTF MEDIDAS",
-                      HRTFSet.shared == nil ? "NO SE ENCONTRARON LOS DATOS"
-                          : "CABEZA Y OREJAS REALES (SADIE II, U. DE YORK) EN VEZ DE LA ESFERA",
-                      cost: c?.hrtf, on: $model.s.hrtf)
-            optionRow("DIRECTIVIDAD DE PARLANTES",
-                      "LOS AGUDOS SALEN HACIA DONDE APUNTA CADA PARLANTE; LOS REBOTES SALEN MÁS OPACOS",
-                      cost: c?.directivity, on: $model.s.directivity)
-            optionRow("DISTANCIA REAL", "AIRE, CAMPO CERCANO (<1 M) Y MÁS VOLUMEN DE CERCA",
-                      cost: c?.distance, on: $model.s.distanceCues)
-            optionRow("COLA BINAURAL",
-                      model.s.room.enabled ? "GRAVES IGUALES EN LOS DOS OÍDOS, AGUDOS DIFUSOS"
-                                           : "NECESITA ACÚSTICA DE SALA PRENDIDA",
-                      cost: c?.binauralTail, on: $model.s.binauralTail)
-            optionRow("PREDICCIÓN DE GIRO", "ADELANTA EL HEAD TRACKING ~50 MS Y SUAVIZA MENOS",
-                      cost: c?.headPredict, on: $model.s.headPredict)
-            optionRow("CORRECCIÓN SONY WH-1000XM5",
-                      HeadphoneEQ.sony == nil ? "NO SE ENCONTRÓ EL PERFIL"
-                          : String(format: "AUTOEQ: APLANA LOS AURICULARES · %.1f DB DE MARGEN", HeadphoneEQ.sony!.preampDB),
-                      cost: c?.headphoneEQ, on: $model.s.headphoneEQ)
-            HStack(spacing: 8) {
-                Text(c.map { String(format: "MEDIDO EN ESTA MAC · ESCENA SIN OPCIONES %.1f%% DE UN NÚCLEO", $0.base) }
-                     ?? "MIDIENDO EL CONSUMO EN ESTA MAC…")
-                    .font(NT.mono(7)).tracking(1).foregroundStyle(NT.dim)
-                Spacer()
-                Pill(text: "MEDIR", selected: false) { model.measureOptionCosts() }
-            }
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(NT.card))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(NT.line, lineWidth: 1))
-        .onAppear { if model.optionCosts == nil { model.measureOptionCosts() } }
-    }
-
-    private func optionRow(_ title: String, _ detail: String, cost: Double?, on: Binding<Bool>) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(NT.mono(9, .medium)).tracking(1.5).foregroundStyle(.white)
-                Text(detail).font(NT.mono(7)).tracking(1).foregroundStyle(NT.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(costText(cost)).font(NT.mono(8, .medium)).tracking(1)
-                    .foregroundStyle((cost ?? 0) >= 1 ? NT.red : Color.white.opacity(0.75))
-            }
-            Spacer(minLength: 0)
-            NToggle(on: on, label: title)
-        }
-    }
-
-    private func costText(_ cost: Double?) -> String {
-        guard let cost else { return "CONSUMO: MIDIENDO…" }
-        if cost < 0.05 { return "CONSUMO: ≈ 0% CPU" }
-        return String(format: "CONSUMO: +%.1f%% CPU", cost)
-    }
-
     private func sectionTitle(_ index: String, _ title: String) -> some View {
         HStack(spacing: 8) {
             Text(index).font(NT.mono(10)).foregroundStyle(NT.red)
@@ -422,6 +357,83 @@ private struct EditorFrame: ViewModifier {
         } else {
             content.frame(minWidth: 820, idealWidth: 1180, maxWidth: .infinity,
                           minHeight: 560, idealHeight: 760, maxHeight: .infinity)
+        }
+    }
+}
+
+/// 05 AVANZADO: opciones que suman realismo a cambio de CPU, con el costo medido en esta Mac.
+struct AdvancedOptionsPanel: View {
+    @ObservedObject var model: AppModel
+
+
+    /// Opciones que suman realismo a cambio de CPU; el costo se mide en esta Mac con la escena actual.
+    var body: some View {
+        let c = model.optionCosts
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                sectionTitle("05", "AVANZADO")
+                Spacer()
+                Text(String(format: "AHORA %.1f%% CPU", model.dspLoad * 100))
+                    .font(NT.mono(8)).tracking(1).foregroundStyle(NT.dim)
+            }
+            optionRow("HRTF MEDIDAS",
+                      HRTFSet.shared == nil ? "NO SE ENCONTRARON LOS DATOS"
+                          : "CABEZA Y OREJAS REALES (SADIE II, U. DE YORK) EN VEZ DE LA ESFERA",
+                      cost: c?.hrtf, on: $model.s.hrtf)
+            optionRow("DIRECTIVIDAD DE PARLANTES",
+                      "LOS AGUDOS SALEN HACIA DONDE APUNTA CADA PARLANTE; LOS REBOTES SALEN MÁS OPACOS",
+                      cost: c?.directivity, on: $model.s.directivity)
+            optionRow("DISTANCIA REAL", "AIRE, CAMPO CERCANO (<1 M) Y MÁS VOLUMEN DE CERCA",
+                      cost: c?.distance, on: $model.s.distanceCues)
+            optionRow("COLA BINAURAL",
+                      model.s.room.enabled ? "GRAVES IGUALES EN LOS DOS OÍDOS, AGUDOS DIFUSOS"
+                                           : "NECESITA ACÚSTICA DE SALA PRENDIDA",
+                      cost: c?.binauralTail, on: $model.s.binauralTail)
+            optionRow("PREDICCIÓN DE GIRO", "ADELANTA EL HEAD TRACKING ~50 MS Y SUAVIZA MENOS",
+                      cost: c?.headPredict, on: $model.s.headPredict)
+            optionRow("CORRECCIÓN SONY WH-1000XM5",
+                      HeadphoneEQ.sony == nil ? "NO SE ENCONTRÓ EL PERFIL"
+                          : String(format: "AUTOEQ: APLANA LOS AURICULARES · %.1f DB DE MARGEN", HeadphoneEQ.sony!.preampDB),
+                      cost: c?.headphoneEQ, on: $model.s.headphoneEQ)
+            HStack(spacing: 8) {
+                Text(c.map { String(format: "MEDIDO EN ESTA MAC · ESCENA SIN OPCIONES %.1f%% DE UN NÚCLEO", $0.base) }
+                     ?? "MIDIENDO EL CONSUMO EN ESTA MAC…")
+                    .font(NT.mono(7)).tracking(1).foregroundStyle(NT.dim)
+                Spacer()
+                Pill(text: "MEDIR", selected: false) { model.measureOptionCosts() }
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(NT.card))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(NT.line, lineWidth: 1))
+        .onAppear { if model.optionCosts == nil { model.measureOptionCosts() } }
+    }
+
+    private func optionRow(_ title: String, _ detail: String, cost: Double?, on: Binding<Bool>) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(NT.mono(9, .medium)).tracking(1.5).foregroundStyle(.white)
+                Text(detail).font(NT.mono(7)).tracking(1).foregroundStyle(NT.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(costText(cost)).font(NT.mono(8, .medium)).tracking(1)
+                    .foregroundStyle((cost ?? 0) >= 1 ? NT.red : Color.white.opacity(0.75))
+            }
+            Spacer(minLength: 0)
+            NToggle(on: on, label: title)
+        }
+    }
+
+    private func costText(_ cost: Double?) -> String {
+        guard let cost else { return "CONSUMO: MIDIENDO…" }
+        if cost < 0.05 { return "CONSUMO: ≈ 0% CPU" }
+        return String(format: "CONSUMO: +%.1f%% CPU", cost)
+    }
+
+
+    private func sectionTitle(_ index: String, _ title: String) -> some View {
+        HStack(spacing: 8) {
+            Text(index).font(NT.mono(10)).foregroundStyle(NT.red)
+            Text(title).font(NT.mono(10, .medium)).tracking(2).foregroundStyle(.white)
         }
     }
 }
