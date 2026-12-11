@@ -83,9 +83,21 @@ struct VirtualSpeaker: Codable, Equatable, Identifiable {
     var distanceMeters: Float
     var gainDB: Float
     var muted: Bool
+    /// Orientación en grados respecto de apuntar al oyente (+ = gira hacia la derecha del oyente).
+    var aim: Float = 0
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, band, channel, azimuth, elevation, distanceMeters, gainDB, muted
+        case id, name, band, channel, azimuth, elevation, distanceMeters, gainDB, muted, aim
+    }
+
+    /// Qué tanto concentra los agudos hacia adelante (exponente del patrón de directividad).
+    var beam: Float {
+        switch band {
+        case .subwoofer, .woofer: return 0
+        case .midrange: return 0.6
+        case .fullRange: return 1.2
+        case .tweeter: return 1.6
+        }
     }
 
     init(id: UUID = UUID(), name: String, band: SpeakerBand, channel: SpeakerChannel = .mix,
@@ -114,6 +126,8 @@ struct VirtualSpeaker: Codable, Equatable, Identifiable {
                   distanceMeters: try c.decodeIfPresent(Float.self, forKey: .distanceMeters) ?? 1.2,
                   gainDB: try c.decodeIfPresent(Float.self, forKey: .gainDB) ?? 0,
                   muted: try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false)
+        let a = try c.decodeIfPresent(Float.self, forKey: .aim) ?? 0
+        aim = a.isFinite ? max(-90, min(90, a)) : 0
     }
 
     static var defaults: [VirtualSpeaker] { SpatialScenePreset.stereo21.speakers }

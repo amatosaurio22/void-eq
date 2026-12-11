@@ -307,8 +307,8 @@ struct SpatialMap3D: View {
             let c = Self.position(sp)
             let size = sp.band.cabinetSize
             let n = sp.band == .subwoofer ? 5 : 4
-            let az = Double(sp.azimuth) * .pi / 180
-            // Base local del gabinete: frente mirando al oyente.
+            let az = Double(sp.azimuth + sp.aim) * .pi / 180
+            // Base local del gabinete: frente mirando al oyente, girado según su orientación.
             let fwd = V3(-sin(az), 0, cos(az))      // hacia el origen (en planta)
             let right = V3(cos(az), 0, sin(az))
             let up = V3(0, 1, 0)

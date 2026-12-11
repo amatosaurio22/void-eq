@@ -226,6 +226,11 @@ struct SpatialSceneEditorView: View {
                       display: String(format: "%.1f M", sp.distanceMeters)) { v in
                 model.updateSpeaker(id) { $0.distanceMeters = (v * 10).rounded() / 10 }
             }
+            DotSlider(label: "ORIENTACIÓN", value: sp.aim, range: -90...90,
+                      display: sp.aim == 0 ? "TE APUNTA" : String(format: "%+.0f°", sp.aim),
+                      enabled: model.s.directivity) { v in
+                model.updateSpeaker(id) { $0.aim = (v / 5).rounded() * 5 }
+            }
             DotSlider(label: "GANANCIA", value: sp.gainDB, range: -24...12,
                       display: String(format: "%+.0f DB", sp.gainDB)) { v in
                 model.updateSpeaker(id) { $0.gainDB = v.rounded() }
@@ -307,6 +312,9 @@ struct SpatialSceneEditorView: View {
                       HRTFSet.shared == nil ? "NO SE ENCONTRARON LOS DATOS"
                           : "CABEZA Y OREJAS REALES (SADIE II, U. DE YORK) EN VEZ DE LA ESFERA",
                       cost: c?.hrtf, on: $model.s.hrtf)
+            optionRow("DIRECTIVIDAD DE PARLANTES",
+                      "LOS AGUDOS SALEN HACIA DONDE APUNTA CADA PARLANTE; LOS REBOTES SALEN MÁS OPACOS",
+                      cost: c?.directivity, on: $model.s.directivity)
             optionRow("DISTANCIA REAL", "AIRE, CAMPO CERCANO (<1 M) Y MÁS VOLUMEN DE CERCA",
                       cost: c?.distance, on: $model.s.distanceCues)
             optionRow("COLA BINAURAL",

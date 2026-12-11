@@ -105,10 +105,13 @@ $$\vec v' = R_{\text{roll}}(-r)\,R_{\text{pitch}}(-p)\,R_{\text{yaw}}(-y)\,\vec 
 
 #### Opciones avanzadas (editor 3D → 05 AVANZADO)
 
+**Nivel de la escena.** Con música todos los parlantes reproducen casi lo mismo (sobre todo los graves) y en cada oído se suman en fase: normalizar por energía dejaba CINE 5.1 unos 6 dB por encima del audio sin procesar y saturaba. Ahora las ganancias también se limitan por la suma coherente en graves y medios ($\sum g \cdot 0.707 \le 1$), y a la salida hay un limitador enlazado (ataque instantáneo, liberación 150 ms, −1 dBFS) antes del soft clip. Con ruido grave fuerte a −1 dBFS: 53 210 muestras saturando → 0.
+
 Vienen apagadas. Cada una muestra cuánto CPU suma, **medido en tu Mac** con la escena que tenés (se procesa audio de prueba en una instancia aparte del DSP); arriba se ve el consumo en vivo.
 
 | opción | qué hace | costo medido (8 parlantes + sala, M-series) |
 |---|---|---|
+| **DIRECTIVIDAD DE PARLANTES** | cada parlante tiene ORIENTACIÓN (−90…90°, 0 = te apunta; en el mapa se ve girado). Los agudos siguen el patrón $((1+\cos\theta)/2)^{b}$ con $b$ = 0 sub/woofer, 0.6 medios, 1.2 completo, 1.6 tweeter, aplicado como estante sobre el directo. Los rebotes salen del parlante en otra dirección: en el espacio imagen se espeja el eje contra cada superficie y se calcula su ángulo con la recta imagen → oyente, que baja la ganancia y el corte de agudos de ese rebote. Medido (completo a 30°, 8 kHz): 0° −1.5 dB, 45° −3.1 dB, 90° −8.6 dB; 200 Hz no cambia | ≈ 0 % (se calcula al mover un parlante, no por muestra) |
 | **DISTANCIA REAL** | pasabajos de aire $f_c = 24\,000/d$ Hz (lejos suena más opaco), campo cercano debajo de 1 m (el oído de ese lado +2.4 dB, el otro −2.9 dB a 0.6 m) y hasta +4 dB de cerca | +0.02 % de un núcleo |
 | **COLA BINAURAL** | la cola se arma en medio/lado: el lado se filtra debajo de 500 Hz (graves coherentes como en una cabeza real) y 4 allpass de Schroeder la difunden. Correlación L/R de la cola en graves: −0.36 → +0.76; agudos ≈ 0 | +0.07 % |
 | **HRTF MEDIDAS** | reemplaza la esfera por respuestas medidas de una cabeza con orejas (SADIE II, sujeto D2, University of York, Apache 2.0). Cada fuente (y los dos parlantes en modo estéreo) se convuelve con 160 coeficientes por oído, interpolando las 4 direcciones más cercanas de una grilla de 5° × 10° y fundiendo filtro viejo y nuevo en cada bloque. INTENSIDAD 3D: debajo de 100 % mezcla hacia el filtro de frente, arriba suma la sombra del modelo de esfera | +0.6 % |

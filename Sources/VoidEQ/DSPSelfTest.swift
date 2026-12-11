@@ -56,6 +56,7 @@ enum DSPSelfTest {
         options()
         hrtfCheck()
         loudness()
+        directivityCheck()
         for (room, opts) in [(false, false), (true, false), (false, true), (true, true)] {
             let still = measure(moving: false, room: room, opts: opts), move = measure(moving: true, room: room, opts: opts)
             print(String(format: "opciones=%@ sala=%@  quieto=%.5f  moviendo=%.5f  (×%.1f)", opts ? "sí" : "no", room ? "sí" : "no",
@@ -312,5 +313,43 @@ enum DSPSelfTest {
         base.spatialOn = false
         let r1 = run(base)
         print(String(format: "espacial apagado: pico %.2f  rms %.1f dB  saturando %d", r1.0, r1.1, r1.2))
+    }
+
+    /// Directividad: parlante completo a 30°, girado 0/45/90°, con y sin sala (dB en el oído derecho).
+    static func directivityCheck() {
+        for room in [false, true] {
+            var line = room ? "directividad con sala:" : "directividad sin sala:"
+            for aimDeg: Float in [0, 45, 90] {
+                var q = DSPParams(); q.sceneEnabled = true; q.crossfeed = 0; q.directivity = true; q.room.enabled = room
+                q.sources = [SpatialDSPSource(active: true, azimuth: 30 * .pi / 180, distanceMeters: 1.5,
+                                              aim: aimDeg * .pi / 180, beam: 1.2)]
+                let lo = measure(q, freq: 200).1, hi = measure(q, freq: 8000).1
+                line += String(format: "  %2.0f° → 200 Hz %.1f / 8 kHz %.1f dB", aimDeg, lo, hi)
+            }
+            print(line)
+        }
+        // Clics: girar el parlante de −90° a 90° en 1 s.
+        let sr = 48000.0, block = 256
+        func worst(_ turning: Bool) -> Float {
+            let dsp = DSP(); dsp.setSampleRate(sr)
+            var q = DSPParams(); q.sceneEnabled = true; q.crossfeed = 0; q.directivity = true; q.room.enabled = true
+            q.sources = [SpatialDSPSource(active: true, azimuth: 0.5, distanceMeters: 1.5, aim: -1.5, beam: 1.6)]
+            dsp.apply(q, reset: true)
+            let inBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2), outBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+            defer { inBuf.deallocate(); outBuf.deallocate() }
+            var inList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: inBuf))
+            var outList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: outBuf))
+            var ph = 0.0, p1: Float = 0, p2: Float = 0, w: Float = 0
+            let blocks = Int(sr) / block
+            for b in 0..<blocks {
+                if turning && b % 4 == 0 { q.sources[0].aim = -1.5 + 3 * Float(b) / Float(blocks); dsp.apply(q) }
+                for i in 0..<block { let x = Float(sin(ph)) * 0.3; ph += 2 * .pi * 3000 / sr; inBuf[2*i] = x; inBuf[2*i+1] = x }
+                dsp.process(&inList, &outList)
+                for i in 0..<block { let y = outBuf[2*i]; if b > 40 { w = max(w, abs(y - 2 * p1 + p2)) }; p2 = p1; p1 = y }
+            }
+            return w
+        }
+        let a = worst(false), b = worst(true)
+        print(String(format: "girando el parlante: quieto=%.4f girando=%.4f (×%.2f)", a, b, b / a))
     }
 }

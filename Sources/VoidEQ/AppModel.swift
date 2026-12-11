@@ -29,12 +29,13 @@ struct Settings: Codable, Equatable {
     var headPredict = false
     var hrtf = false
     var headphoneEQ = false
+    var directivity = false
 
     private enum CodingKeys: String, CodingKey {
         case enabled, gains, eqOn, spatialOn, width, crossfeed, spatialStrength, headTracking, headAmount, preset, savedPresets, invertSony
         case leftSpeakerAzimuth, rightSpeakerAzimuth, leftSpeakerElevation, rightSpeakerElevation
         case speakerSceneEnabled, virtualSpeakers, scenePreset, room, headCalibration
-        case distanceCues, binauralTail, headPredict, hrtf, headphoneEQ
+        case distanceCues, binauralTail, headPredict, hrtf, headphoneEQ, directivity
     }
 
     init() {}
@@ -68,6 +69,7 @@ struct Settings: Codable, Equatable {
         headPredict = try c.decodeIfPresent(Bool.self, forKey: .headPredict) ?? false
         hrtf = try c.decodeIfPresent(Bool.self, forKey: .hrtf) ?? false
         headphoneEQ = try c.decodeIfPresent(Bool.self, forKey: .headphoneEQ) ?? false
+        directivity = try c.decodeIfPresent(Bool.self, forKey: .directivity) ?? false
         scenePreset = String((try c.decodeIfPresent(String.self, forKey: .scenePreset) ?? SpatialScenePreset.custom).prefix(24))
         savedPresets = (try c.decodeIfPresent([SavedPreset].self, forKey: .savedPresets) ?? [])
             .filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -340,6 +342,8 @@ final class AppModel: ObservableObject {
             src.distanceMeters = speaker.distanceMeters
             src.isTreble = speaker.band == .tweeter
             src.channel = speaker.channel.dspIndex
+            src.aim = speaker.aim * toRad
+            src.beam = speaker.beam
             return src
         }
         p.distanceCues = s.distanceCues
@@ -347,6 +351,7 @@ final class AppModel: ObservableObject {
         p.headPredict = s.headPredict
         p.hrtf = s.hrtf
         p.headphoneEQ = s.headphoneEQ
+        p.directivity = s.directivity
         return p
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import simd
 import CoreAudio
 import os
 
@@ -16,6 +17,10 @@ struct SpatialDSPSource: Equatable {
     var distanceMeters: Float = 1.2
     var isTreble = false
     var channel = 0            // 0 = L+R, 1 = L, 2 = R
+    /// Hacia dónde apunta el parlante, en radianes respecto de apuntar al oyente (+ = a su derecha).
+    var aim: Float = 0
+    /// Cuánto concentra los agudos hacia adelante (0 = omni, sub; ~1.6 = tweeter).
+    var beam: Float = 0
 }
 
 private struct PreparedSpatialSource {
@@ -34,6 +39,10 @@ private struct PreparedSpatialSource {
     var airA: Float = 1
     /// Campo cercano 0…1 (parlante a menos de 1 m): agranda la diferencia entre oídos.
     var nearField: Float = 0
+    /// Directividad: agudos del sonido directo (1 = en eje) y datos para los rebotes.
+    var dirAlpha: Float = 1
+    var aim: Float = 0
+    var beam: Float = 0
 }
 
 private struct EarFeeds {
@@ -119,6 +128,7 @@ struct DSPParams: Equatable {
     var headPredict = false     // predicción del giro: suavizado más corto
     var hrtf = false            // HRTF medidas (SADIE II) en vez del modelo de esfera
     var headphoneEQ = false     // corrección AutoEq del Sony WH-1000XM5
+    var directivity = false     // los parlantes concentran los agudos hacia donde apuntan
 }
 
 /// Sala virtual: reflexiones tempranas por fuentes imagen (6 superficies) + cola difusa corta.
@@ -337,6 +347,7 @@ final class DSP {
     private let airState: UnsafeMutablePointer<Float>
     // Campo cercano y filtro de aire suavizados (si saltan entre bloques, al mover hacen clic).
     private let srcNF: UnsafeMutablePointer<Float>, srcAir: UnsafeMutablePointer<Float>
+    private let srcDir: UnsafeMutablePointer<Float>
     // Carga del DSP: tiempo de proceso / duración del bloque, promediado.
     private var loadEMA: Float = 0
     // Limitador de salida: ataque instantáneo, liberación ~150 ms, techo −1 dBFS (L y R enlazados).
@@ -364,6 +375,7 @@ final class DSP {
     deinit {
         airState.deallocate()
         srcNF.deallocate()
+        srcDir.deallocate()
         hrHist.deallocate(); hrCur.deallocate(); hrPrev.deallocate()
         hrAz.deallocate(); hrEl.deallocate(); hrS.deallocate(); hrFade.deallocate(); hrReady.deallocate()
         hpPend.deallocate(); hpCur.deallocate(); hpState.deallocate()
@@ -445,6 +457,7 @@ final class DSP {
         apBuf = .allocate(capacity: 4 * 1024); apBuf.initialize(repeating: 0, count: 4 * 1024)
         airState = .allocate(capacity: ns); airState.initialize(repeating: 0, count: ns)
         srcNF = .allocate(capacity: ns); srcNF.initialize(repeating: 0, count: ns)
+        srcDir = .allocate(capacity: ns); srcDir.initialize(repeating: 1, count: ns)
         let hv = DSP.hrVoices
         hrHist = .allocate(capacity: hv * 512); hrHist.initialize(repeating: 0, count: hv * 512)
         hrCur = .allocate(capacity: hv * 512); hrCur.initialize(repeating: 0, count: hv * 512)
@@ -535,8 +548,18 @@ final class DSP {
                 isTreble: source.isTreble,
                 channel: max(0, min(2, source.channel)),
                 airA: airA,
-                nearField: p.distanceCues ? max(0, min(1, (1 - d) / 0.5)) : 0
+                nearField: p.distanceCues ? max(0, min(1, (1 - d) / 0.5)) : 0,
+                dirAlpha: 1,
+                aim: p.directivity && source.aim.isFinite ? max(-Float.pi, min(Float.pi, source.aim)) : 0,
+                beam: p.directivity && source.beam.isFinite ? max(0, min(3, source.beam)) : 0
             )
+            if p.directivity {
+                // Ángulo fuera de eje del sonido directo: entre el eje del parlante y la recta al oyente.
+                let az = max(-Float.pi, min(Float.pi, sourceTmp[i].azimuth * (p.spatialOn ? p.width : 1)))
+                let toListener = DSP.speakerAxis(azimuth: az, elevation: sourceTmp[i].elevation, aim: 0)
+                let axis = DSP.speakerAxis(azimuth: az, elevation: sourceTmp[i].elevation, aim: sourceTmp[i].aim)
+                sourceTmp[i].dirAlpha = DSP.directivity(cosTheta: simd_dot(axis, toListener), beam: sourceTmp[i].beam)
+            }
         }
         // Normaliza la energía: varias fuentes que reproducen el mismo canal y banda se suman.
         // Se pondera cada fuente por la fracción del espectro (en octavas) que cubre.
@@ -595,6 +618,18 @@ final class DSP {
         os_unfair_lock_unlock(lock)
     }
 
+    /// Eje del parlante (vector unitario): apunta al oyente y gira `aim` en planta.
+    static func speakerAxis(azimuth az: Float, elevation el: Float, aim: Float) -> SIMD3<Float> {
+        SIMD3(-sinf(az + aim) * cosf(el), -sinf(el), cosf(az + aim) * cosf(el))
+    }
+
+    /// Ganancia de agudos fuera de eje: patrón ((1 + cos θ)/2)^beam (cardioide para agudos),
+    /// como un pistón que se vuelve más directivo cuanto más chico es el largo de onda.
+    static func directivity(cosTheta: Float, beam: Float) -> Float {
+        guard beam > 0 else { return 1 }
+        return max(0.06, powf(max(0, (1 + max(-1, min(1, cosTheta))) / 2), beam))
+    }
+
     /// Calcula las reflexiones tempranas de cada fuente con el método de fuentes imagen.
     /// Se ejecuta fuera del hilo de audio, sólo cuando cambia la escena o la sala.
     private static func prepareRoom(_ room: RoomDSPParams, sources: [PreparedSpatialSource], width: Float,
@@ -626,6 +661,10 @@ final class DSP {
             let sideGain = room.furnished ? wallGain * 0.63 : wallGain       // −4 dB con muebles
             let sideFc: Float = room.furnished ? 3500 : wallFc
             let ceilGain: Float = room.vaulted ? 0.5 : 0.6, ceilFc: Float = room.vaulted ? 6000 : 8000
+            let axis = speakerAxis(azimuth: az, elevation: el, aim: src.aim)
+            // Espejo del eje en cada superficie (mismo orden que las imágenes).
+            let mirror: [SIMD3<Float>] = [SIMD3(1, -1, 1), SIMD3(1, -1, 1), SIMD3(-1, 1, 1), SIMD3(-1, 1, 1),
+                                          SIMD3(1, 1, -1), SIMD3(1, 1, -1), SIMD3(1, -1, 1), SIMD3(1, -1, 1)]
             var images: [(x: Float, y: Float, z: Float, g: Float, fc: Float, extra: Float, dAz: Float)] = [
                 (sx, 2 * floorY - sy, sz, room.carpet ? 0.42 : 0.7, room.carpet ? 1400 : 11000, 0, 0),  // piso
                 (sx, 2 * ceilingPlane - sy, sz, ceilGain, ceilFc, 0, 0),                                 // techo
@@ -643,10 +682,19 @@ final class DSP {
             for (k, im) in images.enumerated() where k < roomTapsPerSource {
                 let dist = sqrtf(im.x * im.x + im.y * im.y + im.z * im.z)
                 let delay = min(maxDelay, max(1, ((dist - direct) / c + im.extra) * sr))
+                // Directividad: el rebote sale del parlante en otra dirección que el directo
+                // (en el espacio imagen: eje espejado contra la recta imagen → oyente).
+                var dirGain: Float = 1, fc = im.fc
+                if src.beam > 0 {
+                    let toListener = -SIMD3(im.x, im.y, im.z) / max(0.001, dist)
+                    let a = directivity(cosTheta: simd_dot(axis * mirror[k], toListener), beam: src.beam)
+                    dirGain = HeadModel.broadband(a)
+                    fc = min(fc, 1500 + 18000 * a)
+                }
                 taps[i * roomTapsPerSource + k] = RoomTap(
                     active: true, delay: delay,
-                    gain: mix * im.g * direct / max(direct, dist),
-                    lpA: lpA(im.fc),
+                    gain: mix * im.g * direct / max(direct, dist) * dirGain,
+                    lpA: lpA(fc),
                     azimuth: atan2f(im.x, -im.z) + im.dAz,
                     elevation: asinf(max(-1, min(1, im.y / max(0.001, dist)))))
             }
@@ -729,7 +777,12 @@ final class DSP {
             f = HeadModel.feeds(azimuth: local.azimuth, elevation: local.elevation,
                                 heightCue: heightCue, maxITD: maxITD, strength: strength)
         }
-        guard source.nearField > 0 else { return f }
+        guard source.nearField > 0 || source.dirAlpha < 0.9999 else { return f }
+        let da = source.dirAlpha
+        guard source.nearField > 0 else {
+            return EarFeeds(left: f.left, right: f.right, delayLeft: f.delayLeft, delayRight: f.delayRight,
+                            shelfLeft: f.shelfLeft * da, shelfRight: f.shelfRight * da)
+        }
         // Campo cercano: con el parlante a menos de 1 m el oído de ese lado recibe bastante más
         // que el otro (la cabeza tapa más y la distancia a cada oído cambia mucho).
         let x = sinf(local.azimuth) * cosf(local.elevation)       // + = derecha
@@ -737,7 +790,7 @@ final class DSP {
         let near: Float = 1 + 0.4 * nf, far: Float = max(0.2, 1 - 0.35 * nf)
         return EarFeeds(left: f.left * (x < 0 ? near : far), right: f.right * (x > 0 ? near : far),
                         delayLeft: f.delayLeft, delayRight: f.delayRight,
-                        shelfLeft: f.shelfLeft, shelfRight: f.shelfRight)
+                        shelfLeft: f.shelfLeft * da, shelfRight: f.shelfRight * da)
     }
 
     @inline(__always) private func readSpatialDelay(_ buffer: UnsafeMutablePointer<Float>,
@@ -1054,10 +1107,14 @@ final class DSP {
                 srcAz[sourceIndex] = source.azimuth; srcEl[sourceIndex] = source.elevation
                 srcG1[sourceIndex] = source.gain; srcReady[sourceIndex] = true
                 srcNF[sourceIndex] = source.nearField; srcAir[sourceIndex] = source.airA
+                srcDir[sourceIndex] = source.dirAlpha
             }
             var from = source, to = source
             from.azimuth = srcAz[sourceIndex]; from.elevation = srcEl[sourceIndex]
             from.nearField = srcNF[sourceIndex]
+            from.dirAlpha = srcDir[sourceIndex]
+            to.dirAlpha = from.dirAlpha + (source.dirAlpha - from.dirAlpha) * ks
+            srcDir[sourceIndex] = to.dirAlpha
             to.nearField = from.nearField + (source.nearField - from.nearField) * ks
             srcNF[sourceIndex] = to.nearField
             srcAir[sourceIndex] += (source.airA - srcAir[sourceIndex]) * ks
