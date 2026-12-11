@@ -104,17 +104,23 @@ const FRONT_ALPHA = rawAlpha(Math.PI / 2);
 const alpha = th => Math.min(2, rawAlpha(th) / FRONT_ALPHA);
 const broadband = a => Math.sqrt((1 + a * a) * 0.5);
 
-/** Ganancias, demoras (ITD) y ganancia de agudos (al/ar) de cada oído para una dirección. */
-function feeds(az, el, treble, maxITD) {
+// Al 100 % los cambios de tono por ángulo se suavizan (70 % del modelo, en dB); 200 % = 1.4×.
+const SOFTNESS = 0.7;
+
+/** Ganancias, demoras (ITD) y ganancia de agudos (al/ar) de cada oído para una dirección.
+ *  `strength` (intensidad 3D, 0–2) escala sombra y espalda en dB y la ITD linealmente. */
+function feeds(az, el, treble, maxITD, strength = 1) {
   const x = Math.max(-1, Math.min(1, Math.sin(az) * Math.cos(el)));
   const back = Math.max(0, -Math.cos(az) * Math.cos(el));
   const pinna = 1 - 0.5 * back;
-  const level = Math.SQRT1_2 * (1 - 0.16 * back) * (treble ? 1 + 0.18 * Math.sin(el) : 1);
-  const lat = Math.asin(x), itd = (lat + Math.sin(lat)) / (Math.PI / 2 + 1) * maxITD;
+  const s = Math.max(0, strength), k = SOFTNESS * s;
+  const level = Math.SQRT1_2 * Math.pow(1 - 0.16 * back, k) * (treble ? 1 + 0.18 * Math.sin(el) : 1);
+  const lat = Math.asin(x), itd = (lat + Math.sin(lat)) / (Math.PI / 2 + 1) * maxITD * s;
+  const scaled = a => Math.max(0.03, Math.min(4, Math.pow(a, k)));
   return {
     gl: level, gr: level,
     dl: Math.max(0, itd), dr: Math.max(0, -itd),
-    al: alpha(Math.acos(-x)) * pinna, ar: alpha(Math.acos(x)) * pinna,
+    al: scaled(alpha(Math.acos(-x)) * pinna), ar: scaled(alpha(Math.acos(x)) * pinna),
   };
 }
 
@@ -168,6 +174,7 @@ export class VoidDSP {
       bypass: !!p.bypass, eqOn: p.eqOn ?? true, gains: p.gains ?? new Array(10).fill(0),
       spatialOn: p.spatialOn ?? true, width: Math.max(0, Math.min(2, p.width ?? 1)),
       crossfeed: Math.max(0, Math.min(1, p.crossfeed ?? 0.3)),
+      strength: Math.max(0, Math.min(2, p.strength ?? 1)),
       sceneOn: !!p.sceneOn, speakers: p.speakers ?? [],
       room: { enabled: true, height: 2.7, vaulted: false, carpet: true, furnished: true, mixDB: -14, ...(p.room ?? {}) },
     };
@@ -181,8 +188,8 @@ export class VoidDSP {
     this.shA1 = (1 - this.shTK) * this.shInv;
 
     // Parlantes virtuales estéreo (modo sin escena): ±30° escalados por el ancho.
-    const fl = feeds(-30 * Math.PI / 180 * P.width, 0, false, maxITD);
-    const fr = feeds(30 * Math.PI / 180 * P.width, 0, false, maxITD);
+    const fl = feeds(-30 * Math.PI / 180 * P.width, 0, false, maxITD, P.strength);
+    const fr = feeds(30 * Math.PI / 180 * P.width, 0, false, maxITD, P.strength);
     const sl = Math.max(0.001, fl.gl + fr.gl), sr2 = Math.max(0.001, fl.gr + fr.gr);
     this.vs = { ll: fl.gl / sl, lr: fl.gr / sr2, rl: fr.gl / sl, rr: fr.gr / sr2,
                 lDl: fl.dl, lDr: fl.dr, rDl: fr.dl, rDr: fr.dr,
@@ -206,7 +213,7 @@ export class VoidDSP {
       s.az = Math.max(-Math.PI, Math.min(Math.PI, sp.az * Math.PI / 180 * P.width));
       s.el = sp.el * Math.PI / 180;
       s.dist = dist;
-      const f = feeds(s.az, s.el, sp.band === 'tweeter', maxITD);
+      const f = feeds(s.az, s.el, sp.band === 'tweeter', maxITD, P.strength);
       s.gl = f.gl; s.gr = f.gr; s.dl = f.dl; s.dr = f.dr; s.al = f.al; s.ar = f.ar;
       if (!wasActive) s.fresh = true;
       prepared.push(s);
@@ -268,7 +275,7 @@ export class VoidDSP {
         const dist = Math.hypot(x, y, z);
         const delay = Math.min(maxDelay, Math.max(1, ((dist - direct) / c + extra) * sr));
         const az = Math.atan2(x, -z) + dAz, el = Math.asin(Math.max(-1, Math.min(1, y / Math.max(0.001, dist))));
-        const f = feeds(az, el, false, this.maxITD);
+        const f = feeds(az, el, false, this.maxITD, P.strength);
         const gain = mix * gs * direct / Math.max(direct, dist);
         const t = this.taps[i * TAPS + k];
         t.active = true; t.a = lpA(fc);

@@ -91,7 +91,7 @@ struct ContentView: View {
             .padding(.top, -12)
             HStack(spacing: 0) {
                 ForEach(0..<DSP.bands, id: \.self) { b in
-                    EQColumn(gain: model.s.gains[b], label: DSP.labels[b], enabled: model.s.eqOn, pitch: 11) { g in
+                    EQColumn(gain: model.s.gains[b], label: DSP.labels[b], enabled: model.s.eqOn, pitch: 13) { g in
                         model.setGain(b, g)
                     }
                     .frame(maxWidth: .infinity)
@@ -234,6 +234,10 @@ struct ContentView: View {
                 }
                 .padding(.top, -10)
             }
+            DotSlider(label: "INTENSIDAD 3D", value: model.s.spatialStrength, range: 0...2,
+                      display: "\(Int((model.s.spatialStrength * 100).rounded()))%", enabled: model.s.spatialOn) {
+                model.s.spatialStrength = $0
+            }
             DotSlider(label: "ANCHO", value: model.s.width, range: 0...2,
                       display: "\(Int((model.s.width * 100).rounded()))%", enabled: model.s.spatialOn) {
                 model.s.width = $0
@@ -301,7 +305,7 @@ struct ContentView: View {
                     NToggle(on: $model.s.invertSony, label: "Invertir giro Sony")
                 }
             }
-            DotSlider(label: "INTENSIDAD", value: model.s.headAmount, range: 0...1,
+            DotSlider(label: "INTENSIDAD GIRO", value: model.s.headAmount, range: 0...1,
                       display: "\(Int((model.s.headAmount * 100).rounded()))%",
                       enabled: model.s.spatialOn && model.s.headTracking && head.connected) {
                 model.s.headAmount = $0

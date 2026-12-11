@@ -119,14 +119,16 @@ con $a = 8.75$ cm, $\alpha_{\min} = 0.1$ y $\vartheta_{\min} = 150°$. En graves
 
 $$\Delta t = \frac{a}{c}\,(\varphi + \sin\varphi)\quad(\approx 0.66\ \text{ms a } 90°)$$
 
+**INTENSIDAD 3D** (0–200 %) escala el modelo: con $s$ la intensidad, los estantes y la atenuación de espalda se aplican en dB multiplicados por $k = 0.7\,s$ (o sea $\alpha^{k}$), y la ITD por $s$. Al 100 % los cambios de tono por ángulo quedan al 70 % del modelo físico, más suaves; al 200 %, al 140 %, para que se note más. En 0 % no hay efecto de cabeza. El giro de cabeza se suaviza con una constante de ~90 ms.
+
 Nivel de una fuente sola en cada oído (medido con `VOIDEQ_DSPTEST=1`):
 
-| ángulo | graves L / R (200 Hz) | agudos L / R (6 kHz) |
-|---|---|---|
-| 0° (frente) | −3.0 / −3.0 dB | −3.0 / −3.0 dB |
-| 90° (derecha) | −3.1 / −2.7 dB | −11.4 / +2.9 dB |
-| 170° | −4.6 / −4.6 dB | −12.5 / −8.2 dB |
-| 180° (atrás) | −4.6 / −4.6 dB | −10.1 / −10.1 dB |
+| ángulo | graves L / R (200 Hz) | agudos L / R al 100 % | agudos L / R al 200 % |
+|---|---|---|---|
+| 0° (frente) | −3.0 / −3.0 dB | −3.0 / −3.0 dB | −3.0 / −3.0 dB |
+| 90° (derecha) | −3.1 / −2.8 dB | −9.2 / +1.1 dB | −13.2 / +5.3 dB |
+| 170° | −4.1 / −4.1 dB | −9.9 / −6.6 dB | −15.6 / −10.2 dB |
+| 180° (atrás) | −4.1 / −4.1 dB | −8.0 / −8.0 dB | −12.7 / −12.7 dB |
 
 El modelo anterior era un paneo de volumen ($\sin\theta'$ con ley *equal-power*): daba lo mismo de frente que de espaldas, al girar un poco de espaldas subía el volumen de un oído en todas las frecuencias, y a 90° el otro oído quedaba en silencio.
 

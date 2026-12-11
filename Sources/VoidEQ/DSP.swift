@@ -62,21 +62,28 @@ private enum HeadModel {
     static let frontAlpha = rawAlpha(.pi / 2)
     @inline(__always) static func alpha(_ theta: Float) -> Float { min(2, rawAlpha(theta) / frontAlpha) }
 
+    /// Cuánto del modelo físico se aplica al 100 %: los cambios de tono por ángulo se suavizan
+    /// (en dB, 70 % del modelo) y arriba de 100 % se exageran (200 % = 1.4× el modelo).
+    static let softness: Float = 0.7
+
     /// Ganancias, demoras y estantes de cada oído para una dirección local de la cabeza.
+    /// `strength` escala la sombra y la espalda en dB (exponente) y la ITD linealmente.
     @inline(__always) static func feeds(azimuth: Float, elevation: Float, heightCue: Float,
-                                        maxITD: Float) -> EarFeeds {
+                                        maxITD: Float, strength: Float = 1) -> EarFeeds {
         let x = sinf(azimuth) * cosf(elevation)           // + = derecha
         let z = -cosf(azimuth) * cosf(elevation)          // + = atrás
         let cx = max(-1, min(1, x))
         let back = max(0, z)
         let pinna = 1 - 0.5 * back
-        let level = 0.7071 * (1 - 0.16 * back) * heightCue
+        let k = softness * max(0, strength)
+        let level = 0.7071 * powf(1 - 0.16 * back, k) * heightCue
         let lateral = asinf(cx)
-        let itd = (lateral + sinf(lateral)) / (.pi / 2 + 1) * maxITD
+        let itd = (lateral + sinf(lateral)) / (.pi / 2 + 1) * maxITD * max(0, strength)
+        @inline(__always) func scaled(_ a: Float) -> Float { max(0.03, min(4, powf(a, k))) }
         return EarFeeds(left: level, right: level,
                         delayLeft: max(0, itd), delayRight: max(0, -itd),
-                        shelfLeft: alpha(acosf(-cx)) * pinna,
-                        shelfRight: alpha(acosf(cx)) * pinna)
+                        shelfLeft: scaled(alpha(acosf(-cx)) * pinna),
+                        shelfRight: scaled(alpha(acosf(cx)) * pinna))
     }
 
     /// Para las reflexiones (sin filtro propio): energía media del estante, entre graves y agudos.
@@ -94,6 +101,7 @@ struct DSPParams: Equatable {
     var spatialOn = true
     var width: Float = 1        // 0 = mono, 1 = normal, 2 = extra ancho
     var crossfeed: Float = 0    // 0...1
+    var strength: Float = 1     // intensidad 3D: 0 = sin efecto de cabeza, 1 = suave, 2 = exagerado
     var leftAzimuth: Float = -.pi / 6
     var rightAzimuth: Float = .pi / 6
     var leftElevation: Float = 0
@@ -280,7 +288,7 @@ final class DSP {
     private var fdnA: Float = 0.5, pFdnA: Float = 0.5
     private var tailGain: Float = 0, pTailGain: Float = 0
     private var roomOn = false, pRoomOn = false
-    private var pPre: Float = 1, pWidth: Float = 1, pCross: Float = 0
+    private var pPre: Float = 1, pWidth: Float = 1, pCross: Float = 0, pStrength: Float = 1
     private var pHead: Float = 0, pHeadPitch: Float = 0, pHeadRoll: Float = 0
     private var pLeftAzimuth: Float = -.pi / 6, pRightAzimuth: Float = .pi / 6
     private var pLeftElevation: Float = 0, pRightElevation: Float = 0
@@ -288,7 +296,7 @@ final class DSP {
     private var pEQ = true, pSpatial = true, dirty = true, pReset = false, pSpatialReset = false
 
     // solo hilo de audio
-    private var pre: Float = 1, width: Float = 1, cross: Float = 0
+    private var pre: Float = 1, width: Float = 1, cross: Float = 0, strength: Float = 1
     private var eqOn = true, spatialOn = true
     private var headTarget: Float = 0, headCur: Float = 0
     private var pitchTarget: Float = 0, pitchCur: Float = 0
@@ -432,6 +440,7 @@ final class DSP {
         pEQ = p.eqOn
         pSpatial = p.spatialOn
         pWidth = p.spatialOn ? p.width : 1
+        pStrength = p.strength.isFinite ? max(0, min(2, p.strength)) : 1
         pCross = p.spatialOn ? p.crossfeed : 0
         pLeftAzimuth = p.leftAzimuth.isFinite ? max(-Float.pi, min(Float.pi, p.leftAzimuth)) : -.pi / 6
         pRightAzimuth = p.rightAzimuth.isFinite ? max(-Float.pi, min(Float.pi, p.rightAzimuth)) : .pi / 6
@@ -537,7 +546,7 @@ final class DSP {
             let local = SpatialMath.localAngles(azimuth: azimuth, elevation: elevation,
                                                 yaw: yaw, pitch: pitch, roll: roll)
             return HeadModel.feeds(azimuth: local.azimuth, elevation: local.elevation,
-                                   heightCue: 1, maxITD: maxITD)
+                                   heightCue: 1, maxITD: maxITD, strength: strength)
         }
 
         let left = feeds(leftAzimuth * width, leftElevation)
@@ -568,7 +577,7 @@ final class DSP {
                                             yaw: yaw, pitch: pitch, roll: roll)
         let heightCue: Float = source.isTreble ? 1 + 0.18 * sinf(local.elevation) : 1
         return HeadModel.feeds(azimuth: local.azimuth, elevation: local.elevation,
-                               heightCue: heightCue, maxITD: maxITD)
+                               heightCue: heightCue, maxITD: maxITD, strength: strength)
     }
 
     @inline(__always) private func readSpatialDelay(_ buffer: UnsafeMutablePointer<Float>,
@@ -687,6 +696,7 @@ final class DSP {
                 for b in 0..<DSP.bands { cur[b] = pend[b] }
                 for i in 0..<DSP.maxSpatialSources { spatialCur[i] = spatialPend[i] }
                 pre = pPre; width = pWidth; cross = pCross; eqOn = pEQ; spatialOn = pSpatial
+                strength = pStrength
                 sceneEnabled = pSceneEnabled
                 for i in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) { roomTapCur[i] = roomTapPend[i] }
                 if !roomOn && pRoomOn {
@@ -764,7 +774,8 @@ final class DSP {
 
         // Los dos canales pasan a ser parlantes virtuales fijos en el espacio.
         let h0 = headCur
-        let k = min(1, Float(n) / (0.06 * sr))
+        // Giro de cabeza suavizado (~90 ms): el sensor manda ~25 muestras por segundo.
+        let k = min(1, Float(n) / (0.09 * sr))
         let h1 = h0 + (headTarget - h0) * k
         headCur = h1
         let p0 = pitchCur

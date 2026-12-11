@@ -245,7 +245,7 @@ struct CalibrationView: View {
             }
             Text("SENTIDO: GIRO \(c.yawSign > 0 ? "NORMAL" : "INVERTIDO") · ALTURA \(c.pitchSign > 0 ? "NORMAL" : "INVERTIDA")")
                 .font(NT.mono(8)).tracking(1).foregroundStyle(NT.dim)
-            Text("INTENSIDAD AL 100%: LA ESCENA QUEDA QUIETA EN LA SALA")
+            Text("INTENSIDAD GIRO AL 100%: LA ESCENA QUEDA QUIETA EN LA SALA")
                 .font(NT.mono(8)).tracking(1).foregroundStyle(NT.dim)
             HStack {
                 Pill(text: "REPETIR") { head.startCalibration() }

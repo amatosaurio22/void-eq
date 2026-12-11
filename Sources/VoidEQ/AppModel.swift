@@ -8,6 +8,7 @@ struct Settings: Codable, Equatable {
     var spatialOn = true
     var width: Float = 1
     var crossfeed: Float = 0.3
+    var spatialStrength: Float = 1
     var headTracking = false
     var headAmount: Float = 0.6
     var leftSpeakerAzimuth: Float = -30
@@ -24,7 +25,7 @@ struct Settings: Codable, Equatable {
     var headCalibration = HeadCalibration()
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, gains, eqOn, spatialOn, width, crossfeed, headTracking, headAmount, preset, savedPresets, invertSony
+        case enabled, gains, eqOn, spatialOn, width, crossfeed, spatialStrength, headTracking, headAmount, preset, savedPresets, invertSony
         case leftSpeakerAzimuth, rightSpeakerAzimuth, leftSpeakerElevation, rightSpeakerElevation
         case speakerSceneEnabled, virtualSpeakers, scenePreset, room, headCalibration
     }
@@ -44,6 +45,7 @@ struct Settings: Codable, Equatable {
         gains = Self.normalizedGains(decodedGains)
         width = Self.clamp(try c.decodeIfPresent(Float.self, forKey: .width) ?? 1, to: 0...2, fallback: 1)
         crossfeed = Self.clamp(try c.decodeIfPresent(Float.self, forKey: .crossfeed) ?? 0.3, to: 0...1, fallback: 0.3)
+        spatialStrength = Self.clamp(try c.decodeIfPresent(Float.self, forKey: .spatialStrength) ?? 1, to: 0...2, fallback: 1)
         headAmount = Self.clamp(try c.decodeIfPresent(Float.self, forKey: .headAmount) ?? 0.6, to: 0...1, fallback: 0.6)
         leftSpeakerAzimuth = Self.clamp(try c.decodeIfPresent(Float.self, forKey: .leftSpeakerAzimuth) ?? -30, to: -180...180, fallback: -30)
         rightSpeakerAzimuth = Self.clamp(try c.decodeIfPresent(Float.self, forKey: .rightSpeakerAzimuth) ?? 30, to: -180...180, fallback: 30)
@@ -292,6 +294,7 @@ final class AppModel: ObservableObject {
         p.spatialOn = s.spatialOn
         p.width = s.width
         p.crossfeed = s.crossfeed
+        p.strength = s.spatialStrength
         p.leftAzimuth = s.leftSpeakerAzimuth * toRad
         p.rightAzimuth = s.rightSpeakerAzimuth * toRad
         p.leftElevation = s.leftSpeakerElevation * toRad

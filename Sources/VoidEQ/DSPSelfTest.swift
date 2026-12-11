@@ -61,11 +61,12 @@ enum DSPSelfTest {
     /// Nivel en cada oído (dB) de una fuente sola según el ángulo, en graves (200 Hz) y agudos (6 kHz).
     static func earLevels() {
         let sr = 48000.0, block = 256
-        func level(az: Float, freq: Double) -> (Float, Float) {
+        func level(az: Float, freq: Double, strength: Float) -> (Float, Float) {
             let dsp = DSP()
             dsp.setSampleRate(sr)
             var p = DSPParams()
             p.crossfeed = 0
+            p.strength = strength
             p.sceneEnabled = true
             p.sources = [SpatialDSPSource(active: true, azimuth: az * .pi / 180, distanceMeters: 1.2)]
             dsp.apply(p, reset: true)
@@ -87,10 +88,12 @@ enum DSPSelfTest {
             let ref = 0.25 * 0.25 / 2 * Double(159 * block)
             return (Float(10 * log10(max(1e-12, eL / ref))), Float(10 * log10(max(1e-12, eR / ref))))
         }
-        print("ángulo   graves L/R (dB)     agudos L/R (dB)")
-        for az: Float in [0, 30, 90, 150, 170, 180, -170] {
-            let lo = level(az: az, freq: 200), hi = level(az: az, freq: 6000)
-            print(String(format: "%5.0f°   %6.1f / %6.1f     %6.1f / %6.1f", az, lo.0, lo.1, hi.0, hi.1))
+        for strength: Float in [1, 2] {
+            print(String(format: "INTENSIDAD 3D %.0f%%\nángulo   graves L/R (dB)     agudos L/R (dB)", strength * 100))
+            for az: Float in [0, 30, 90, 150, 170, 180, -170] {
+                let lo = level(az: az, freq: 200, strength: strength), hi = level(az: az, freq: 6000, strength: strength)
+                print(String(format: "%5.0f°   %6.1f / %6.1f     %6.1f / %6.1f", az, lo.0, lo.1, hi.0, hi.1))
+            }
         }
     }
 }

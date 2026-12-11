@@ -36,7 +36,7 @@ const withIds = list => list.map(s => ({ ...s, id: uid() }));
 
 const DEFAULTS = {
   power: true, eqOn: true, gains: [...EQ_PRESETS.PLANO], preset: 'PLANO',
-  spatialOn: true, width: 1, crossfeed: 0.3, sceneOn: true,
+  spatialOn: true, width: 1, crossfeed: 0.3, strength: 1, sceneOn: true,
   scene: 'CINE 5.1', speakers: withIds(SCENES[2].speakers),
   room: { enabled: true, height: 2.7, vaulted: false, carpet: true, furnished: true, mixDB: -14 },
 };
@@ -53,7 +53,7 @@ let ctx = null, node = null, srcNode = null, stream = null, mediaEl = null, leve
 function dspParams() {
   return {
     bypass: !st.power, eqOn: st.eqOn, gains: st.gains, spatialOn: st.spatialOn, width: st.width,
-    crossfeed: st.crossfeed, sceneOn: st.sceneOn, speakers: st.speakers.slice(0, MAX_SOURCES), room: st.room,
+    crossfeed: st.crossfeed, strength: st.strength ?? 1, sceneOn: st.sceneOn, speakers: st.speakers.slice(0, MAX_SOURCES), room: st.room,
   };
 }
 
@@ -210,6 +210,7 @@ function renderLight() {
   document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('on', b.dataset.preset === st.preset));
   $('preamp').textContent = `PRE ${(st.eqOn ? preampDB(st.gains, ctx?.sampleRate ?? 48000) : 0).toFixed(1)} DB`;
   $('eqOn').checked = st.eqOn; $('spatialOn').checked = st.spatialOn; $('sceneOn').checked = st.sceneOn; $('power').checked = st.power;
+  $('strength').value = Math.round((st.strength ?? 1) * 100); $('strengthV').textContent = `${Math.round((st.strength ?? 1) * 100)}%`;
   $('width').value = Math.round(st.width * 100); $('widthV').textContent = `${Math.round(st.width * 100)}%`;
   $('crossfeed').value = Math.round(st.crossfeed * 100); $('crossV').textContent = `${Math.round(st.crossfeed * 100)}%`;
   $('sceneName').textContent = st.scene;
@@ -345,6 +346,7 @@ $('power').onchange = e => { st.power = e.target.checked; commit({ rebuild: fals
 $('eqOn').onchange = e => { st.eqOn = e.target.checked; commit({ rebuild: false }); };
 $('spatialOn').onchange = e => { st.spatialOn = e.target.checked; commit({ rebuild: false }); };
 $('sceneOn').onchange = e => { st.sceneOn = e.target.checked; commit({ rebuild: false }); };
+$('strength').oninput = e => { st.strength = +e.target.value / 100; commit({ rebuild: false }); };
 $('width').oninput = e => { st.width = +e.target.value / 100; commit({ rebuild: false }); };
 $('crossfeed').oninput = e => { st.crossfeed = +e.target.value / 100; commit({ rebuild: false }); };
 $('roomOn').onchange = e => { st.room.enabled = e.target.checked; commit({ rebuild: false }); };
