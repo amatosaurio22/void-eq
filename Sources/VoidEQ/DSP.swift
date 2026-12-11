@@ -339,6 +339,8 @@ final class DSP {
     private let srcNF: UnsafeMutablePointer<Float>, srcAir: UnsafeMutablePointer<Float>
     // Carga del DSP: tiempo de proceso / duración del bloque, promediado.
     private var loadEMA: Float = 0
+    // Limitador de salida: ataque instantáneo, liberación ~150 ms, techo −1 dBFS (L y R enlazados).
+    private var limEnv: Float = 0, limRelease: Float = 0.9999
     private let tickToNs: Double
     private var lpL: Float = 0, lpR: Float = 0
     private let ringSize = 1024
@@ -546,7 +548,17 @@ final class DSP {
             if src.channel != 2 { energyL += src.channel == 0 ? e * 0.5 : e }
             if src.channel != 1 { energyR += src.channel == 0 ? e * 0.5 : e }
         }
-        let norm = 1 / sqrtf(max(1, max(energyL, energyR)))
+        // Con música, todos los parlantes reproducen casi lo mismo (sobre todo en graves) y en cada
+        // oído se suman en fase, no en energía: 6 parlantes de 5.1 daban +6…9 dB y saturaban.
+        // Se limita también por la suma coherente en graves y medios: cada fuente llega a cada oído
+        // con ~0.707, así que Σg·0.707 ≤ 1 deja la escena al nivel del audio sin procesar.
+        var ampLow: Float = 0, ampMid: Float = 0
+        for src in sourceTmp where src.active {
+            if src.lowCutHz < 150 && src.highCutHz > 40 { ampLow += src.gain }
+            if src.lowCutHz < 2000 && src.highCutHz > 500 { ampMid += src.gain }
+        }
+        let coherentNorm = 1.414 / max(1.414, max(ampLow, ampMid))
+        let norm = min(1 / sqrtf(max(1, max(energyL, energyR))), coherentNorm)
         for i in 0..<sourceTmp.count { sourceTmp[i].gain *= norm }
         let room = DSP.prepareRoom(p.room, sources: sourceTmp, width: p.spatialOn ? p.width : 1,
                                    sampleRate: sampleRate)
@@ -1004,6 +1016,7 @@ final class DSP {
         shelfInv = 1 / (1 + shelfTK)
         shelfA1 = (1 - shelfTK) * shelfInv
         tailLowA = 1 - expf(-2 * .pi * 500 / sr)
+        limRelease = expf(-1 / (0.15 * sr))
         let apScale = sr / 48000
         apLen = (min(1023, Int(211 * apScale)), min(1023, Int(467 * apScale)),
                  min(1023, Int(293 * apScale)), min(1023, Int(571 * apScale)))
@@ -1256,6 +1269,9 @@ final class DSP {
                     l = yl; r = yr
                 }
             }
+            let pk = max(abs(l), abs(r))
+            limEnv = pk > limEnv ? pk : limEnv * limRelease + pk * (1 - limRelease)
+            if limEnv > 0.89 { let g = 0.89 / limEnv; l *= g; r *= g }
             l = softClip(l); r = softClip(r)
             peakOut = max(peakOut, max(abs(l), abs(r)))
             if let rOut {

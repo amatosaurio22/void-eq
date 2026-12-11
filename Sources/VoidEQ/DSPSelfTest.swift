@@ -55,6 +55,7 @@ enum DSPSelfTest {
         turnAround()
         options()
         hrtfCheck()
+        loudness()
         for (room, opts) in [(false, false), (true, false), (false, true), (true, true)] {
             let still = measure(moving: false, room: room, opts: opts), move = measure(moving: true, room: room, opts: opts)
             print(String(format: "opciones=%@ sala=%@  quieto=%.5f  moviendo=%.5f  (×%.1f)", opts ? "sí" : "no", room ? "sí" : "no",
@@ -259,5 +260,57 @@ enum DSPSelfTest {
             let o = measure(off, freq: f)
             print(String(format: "  XM5 %5.0f Hz: %+.1f dB", f, v.0 - o.0))
         }
+    }
+
+    /// Escena CINE 5.1 sin sala, música simulada (ruido grave fuerte, L/R correlacionado a −1 dBFS):
+    /// pico y RMS de salida con y sin cada opción. Muestra cuántas muestras pasan el soft clip (0.85).
+    static func loudness() {
+        func scene() -> DSPParams {
+            var p = DSPParams(); p.sceneEnabled = true; p.width = 1.33; p.crossfeed = 0
+            let defs: [(Float, Float, Float, Int, Float, Float)] = [   // az°, dB, dist, canal, lowcut, highcut
+                (-30, 0, 1.2, 1, 20, 20000), (0, -3, 1.2, 0, 20, 20000), (30, 0, 1.2, 2, 20, 20000),
+                (-110, -3, 1.2, 1, 20, 20000), (110, -3, 1.2, 2, 20, 20000), (0, 0, 1.6, 0, 20, 120)]
+            p.sources = defs.map { SpatialDSPSource(active: true, lowCutHz: $0.4, highCutHz: $0.5, gain: powf(10, $0.1 / 20),
+                                                    azimuth: $0.0 * .pi / 180, distanceMeters: $0.2, channel: $0.3) }
+            return p
+        }
+        func run(_ p: DSPParams) -> (Float, Float, Int) {
+            let sr = 48000.0, block = 512
+            let dsp = DSP(); dsp.setSampleRate(sr); dsp.apply(p, reset: true)
+            let inBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+            let outBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+            defer { inBuf.deallocate(); outBuf.deallocate() }
+            var inList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: inBuf))
+            var outList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: outBuf))
+            var seed: UInt32 = 3, lp: Float = 0, peak: Float = 0, e: Double = 0, cnt = 0, over = 0
+            var ph = 0.0
+            for b in 0..<200 {
+                for i in 0..<block {
+                    seed = seed &* 1664525 &+ 1013904223
+                    let n = Float(seed >> 8) / Float(1 << 24) - 0.5
+                    lp += 0.05 * (n - lp)
+                    let x = max(-0.89, min(0.89, Float(sin(ph)) * 0.45 + lp * 3 + n * 0.25)); ph += 2 * .pi * 55 / sr
+                    inBuf[2*i] = x; inBuf[2*i+1] = x * 0.9
+                }
+                dsp.process(&inList, &outList)
+                if b > 20 { for i in 0..<(block * 2) { let y = abs(outBuf[i]); peak = max(peak, y); e += Double(y * y); cnt += 1; if y > 0.85 { over += 1 } } }
+            }
+            return (peak, Float(10 * log10(e / Double(cnt))), over)
+        }
+        var base = scene()
+        let r0 = run(base)
+        print(String(format: "sin opciones: pico %.2f  rms %.1f dB  muestras saturando %d", r0.0, r0.1, r0.2))
+        for (name, f) in [("distancia", { (p: inout DSPParams) in p.distanceCues = true }),
+                          ("cola", { (p: inout DSPParams) in p.binauralTail = true }),
+                          ("prediccion", { (p: inout DSPParams) in p.headPredict = true }),
+                          ("hrtf", { (p: inout DSPParams) in p.hrtf = true }),
+                          ("xm5", { (p: inout DSPParams) in p.headphoneEQ = true })] {
+            var q = base; f(&q)
+            let r = run(q)
+            print(String(format: "%@: pico %.2f  rms %.1f dB  muestras saturando %d", name, r.0, r.1, r.2))
+        }
+        base.spatialOn = false
+        let r1 = run(base)
+        print(String(format: "espacial apagado: pico %.2f  rms %.1f dB  saturando %d", r1.0, r1.1, r1.2))
     }
 }
