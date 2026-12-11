@@ -40,21 +40,28 @@ enum DSPBench {
         var distance: Double
         var binauralTail: Double
         var headPredict: Double
+        var hrtf: Double
+        var headphoneEQ: Double
     }
 
     /// Costo extra de cada opción sobre la escena actual (sin opciones).
     static func costs(for p: DSPParams) -> Costs {
         var plain = p
         plain.distanceCues = false; plain.binauralTail = false; plain.headPredict = false
+        plain.hrtf = false; plain.headphoneEQ = false
         var room = plain
         room.sceneEnabled = true; room.spatialOn = true
         let base = percent(room)
         var d = room; d.distanceCues = true
         var b = room; b.binauralTail = true
         var h = room; h.headPredict = true
+        var hr = room; hr.hrtf = true
+        var eq = room; eq.headphoneEQ = true
         return Costs(base: base,
                      distance: max(0, percent(d) - base),
                      binauralTail: max(0, percent(b) - base),
-                     headPredict: max(0, percent(h) - base))
+                     headPredict: max(0, percent(h) - base),
+                     hrtf: max(0, percent(hr) - base),
+                     headphoneEQ: max(0, percent(eq) - base))
     }
 }

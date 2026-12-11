@@ -117,6 +117,8 @@ struct DSPParams: Equatable {
     var distanceCues = false    // aire + campo cercano + más volumen de cerca
     var binauralTail = false    // cola con coherencia entre oídos de una cabeza real
     var headPredict = false     // predicción del giro: suavizado más corto
+    var hrtf = false            // HRTF medidas (SADIE II) en vez del modelo de esfera
+    var headphoneEQ = false     // corrección AutoEq del Sony WH-1000XM5
 }
 
 /// Sala virtual: reflexiones tempranas por fuentes imagen (6 superficies) + cola difusa corta.
@@ -302,6 +304,8 @@ final class DSP {
     private var pLeftElevation: Float = 0, pRightElevation: Float = 0
     private var pSceneEnabled = false
     private var pBinTail = false, pHeadSmooth: Float = 0.09
+    private var pHRTF = false, pHP = false, pHPPre: Float = 1, pHPCount = 0
+    private let hpPend: UnsafeMutablePointer<BQ>
     private var pEQ = true, pSpatial = true, dirty = true, pReset = false, pSpatialReset = false
 
     // solo hilo de audio
@@ -314,6 +318,18 @@ final class DSP {
     private var leftElevation: Float = 0, rightElevation: Float = 0
     private var sceneEnabled = false
     private var binTail = false, headSmooth: Float = 0.09
+    // HRTF medidas: 8 fuentes + 2 parlantes estéreo. Historia duplicada de 256 (ventana contigua)
+    // y filtro actual/anterior por voz (se funden a lo largo del bloque cuando cambia la dirección).
+    private let hrtfSet = HRTFSet.shared
+    private static let hrVoices = DSP.maxSpatialSources + 2
+    private var hrtfOn = false
+    private let hrHist: UnsafeMutablePointer<Float>, hrCur: UnsafeMutablePointer<Float>, hrPrev: UnsafeMutablePointer<Float>
+    private let hrAz: UnsafeMutablePointer<Float>, hrEl: UnsafeMutablePointer<Float>, hrS: UnsafeMutablePointer<Float>
+    private let hrFade: UnsafeMutablePointer<Bool>, hrReady: UnsafeMutablePointer<Bool>
+    private var hrW = Array(repeating: 0, count: DSP.maxSpatialSources + 2)
+    // Corrección de auriculares
+    private var hpOn = false, hpPre: Float = 1, hpCount = 0
+    private let hpCur: UnsafeMutablePointer<BQ>, hpState: UnsafeMutablePointer<Float>
     // Cola binaural: pasabajos de medio y lado + 4 allpass de Schroeder (2 por canal).
     private var tailMLP: Float = 0, tailSLP: Float = 0, tailLowA: Float = 0.06
     private let apBuf: UnsafeMutablePointer<Float>
@@ -346,6 +362,9 @@ final class DSP {
     deinit {
         airState.deallocate()
         srcNF.deallocate()
+        hrHist.deallocate(); hrCur.deallocate(); hrPrev.deallocate()
+        hrAz.deallocate(); hrEl.deallocate(); hrS.deallocate(); hrFade.deallocate(); hrReady.deallocate()
+        hpPend.deallocate(); hpCur.deallocate(); hpState.deallocate()
         srcAir.deallocate()
         apBuf.deallocate()
         cfL.deallocate()
@@ -424,6 +443,18 @@ final class DSP {
         apBuf = .allocate(capacity: 4 * 1024); apBuf.initialize(repeating: 0, count: 4 * 1024)
         airState = .allocate(capacity: ns); airState.initialize(repeating: 0, count: ns)
         srcNF = .allocate(capacity: ns); srcNF.initialize(repeating: 0, count: ns)
+        let hv = DSP.hrVoices
+        hrHist = .allocate(capacity: hv * 512); hrHist.initialize(repeating: 0, count: hv * 512)
+        hrCur = .allocate(capacity: hv * 512); hrCur.initialize(repeating: 0, count: hv * 512)
+        hrPrev = .allocate(capacity: hv * 512); hrPrev.initialize(repeating: 0, count: hv * 512)
+        hrAz = .allocate(capacity: hv); hrAz.initialize(repeating: 0, count: hv)
+        hrEl = .allocate(capacity: hv); hrEl.initialize(repeating: 0, count: hv)
+        hrS = .allocate(capacity: hv); hrS.initialize(repeating: 0, count: hv)
+        hrFade = .allocate(capacity: hv); hrFade.initialize(repeating: false, count: hv)
+        hrReady = .allocate(capacity: hv); hrReady.initialize(repeating: false, count: hv)
+        hpPend = .allocate(capacity: 16); hpPend.initialize(repeating: BQ(), count: 16)
+        hpCur = .allocate(capacity: 16); hpCur.initialize(repeating: BQ(), count: 16)
+        hpState = .allocate(capacity: 16 * 4); hpState.initialize(repeating: 0, count: 16 * 4)
         srcAir = .allocate(capacity: ns); srcAir.initialize(repeating: 1, count: ns)
         var tb = mach_timebase_info_data_t()
         mach_timebase_info(&tb)
@@ -534,6 +565,14 @@ final class DSP {
         pRightElevation = p.rightElevation.isFinite ? max(-Float.pi / 3, min(Float.pi / 3, p.rightElevation)) : 0
         pSceneEnabled = p.sceneEnabled
         pBinTail = p.binauralTail
+        pHRTF = p.hrtf && hrtfSet != nil
+        pHP = false; pHPCount = 0; pHPPre = 1
+        if p.headphoneEQ, let eq = HeadphoneEQ.sony {
+            pHP = true
+            pHPPre = powf(10, Float(eq.preampDB) / 20)
+            pHPCount = min(16, eq.filters.count)
+            for i in 0..<pHPCount { hpPend[i] = HeadphoneEQ.coeffs(eq.filters[i], sr: sampleRate) }
+        }
         pHeadSmooth = p.headPredict ? 0.045 : 0.09
         for i in 0..<room.taps.count { roomTapPend[i] = room.taps[i] }
         pRoomOn = p.sceneEnabled && p.room.enabled
@@ -664,8 +703,20 @@ final class DSP {
         let local = SpatialMath.localAngles(azimuth: azimuth, elevation: source.elevation,
                                             yaw: yaw, pitch: pitch, roll: roll)
         let heightCue: Float = source.isTreble ? 1 + 0.18 * sinf(local.elevation) : 1
-        let f = HeadModel.feeds(azimuth: local.azimuth, elevation: local.elevation,
+        let f: EarFeeds
+        if hrtfOn {
+            // Con HRTF medidas el filtro ya trae nivel, demora y oreja. Arriba de 100 % se suma
+            // la sombra del modelo de esfera para exagerar; acá solo quedan esos estantes.
+            let extra = HeadModel.feeds(azimuth: local.azimuth, elevation: local.elevation,
+                                        heightCue: 1, maxITD: 0, strength: max(0, strength - 1))
+            f = EarFeeds(left: DSP.hrtfGain * heightCue, right: DSP.hrtfGain * heightCue,
+                         delayLeft: 0, delayRight: 0,
+                         shelfLeft: strength > 1 ? extra.shelfLeft : 1,
+                         shelfRight: strength > 1 ? extra.shelfRight : 1)
+        } else {
+            f = HeadModel.feeds(azimuth: local.azimuth, elevation: local.elevation,
                                 heightCue: heightCue, maxITD: maxITD, strength: strength)
+        }
         guard source.nearField > 0 else { return f }
         // Campo cercano: con el parlante a menos de 1 m el oído de ese lado recibe bastante más
         // que el otro (la cabeza tapa más y la distancia a cada oído cambia mucho).
@@ -777,6 +828,44 @@ final class DSP {
         return (outL, outR)
     }
 
+    /// Nivel de las HRTF respecto del modelo de esfera (para que prender la opción no cambie el volumen).
+    static let hrtfGain: Float = 0.82
+    static let hrtfStereoGain: Float = 0.55
+
+    /// Deja listo el filtro HRTF de una voz para el final del bloque.
+    @inline(__always) private func hrtfTarget(_ v: Int, azimuth: Float, elevation: Float, _ set: HRTFSet) {
+        let n = 2 * set.taps
+        let cur = hrCur + v * 512, prev = hrPrev + v * 512
+        if hrReady[v] && abs(remainderf(azimuth - hrAz[v], 2 * .pi)) < 1e-4
+            && abs(elevation - hrEl[v]) < 1e-4 && strength == hrS[v] {
+            hrFade[v] = false
+            return
+        }
+        if hrReady[v] { for k in 0..<n { prev[k] = cur[k] } }
+        hrFade[v] = hrReady[v]
+        set.fill(azimuth: azimuth, elevation: elevation, into: cur)
+        let s = min(1, strength)
+        if s < 0.999 { for k in 0..<n { cur[k] = set.front[k] + (cur[k] - set.front[k]) * s } }
+        hrAz[v] = azimuth; hrEl[v] = elevation; hrS[v] = strength; hrReady[v] = true
+    }
+
+    /// Convolución de una muestra con el filtro de la voz (fundido con el anterior si cambió).
+    @inline(__always) private func hrtfRun(_ v: Int, _ x: Float, _ t: Float, _ taps: Int) -> (Float, Float) {
+        let h = hrHist + v * 512
+        let wi = hrW[v]
+        h[wi] = x; h[wi + 256] = x
+        let win = UnsafePointer(h + (wi + 257 - taps))
+        let cur = hrCur + v * 512
+        var l = HRTFSet.dot(win, cur, taps), r = HRTFSet.dot(win, cur + taps, taps)
+        if hrFade[v] {
+            let prev = hrPrev + v * 512
+            let pl = HRTFSet.dot(win, prev, taps), pr = HRTFSet.dot(win, prev + taps, taps)
+            l = pl + (l - pl) * t; r = pr + (r - pr) * t
+        }
+        hrW[v] = (wi + 1) & 255
+        return (l, r)
+    }
+
     /// Allpass de Schroeder (g = 0.6) sobre un tramo de 1024 de apBuf.
     @inline(__always) private func allpass(_ x: Float, _ base: Int, _ len: Int) -> Float {
         let slot = base / 1024
@@ -823,6 +912,14 @@ final class DSP {
                     tailMLP = 0; tailSLP = 0
                 }
                 binTail = pBinTail; headSmooth = pHeadSmooth
+                if hrtfOn != pHRTF {
+                    for i in 0..<(DSP.hrVoices * 512) { hrHist[i] = 0 }
+                    for v in 0..<DSP.hrVoices { hrReady[v] = false; hrFade[v] = false }
+                }
+                hrtfOn = pHRTF
+                if hpOn != pHP || hpCount != pHPCount { for i in 0..<(16 * 4) { hpState[i] = 0 } }
+                hpOn = pHP; hpPre = pHPPre; hpCount = pHPCount
+                for i in 0..<pHPCount { hpCur[i] = hpPend[i] }
                 sceneEnabled = pSceneEnabled
                 for i in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) { roomTapCur[i] = roomTapPend[i] }
                 if !roomOn && pRoomOn {
@@ -960,7 +1057,28 @@ final class DSP {
                                                         width: speakerWidth, maxITD: maxITD)
             spatialMix1[sourceIndex] = spatialSourceMix(to, yaw: h1, pitch: p1, roll: r1,
                                                         width: speakerWidth, maxITD: maxITD)
+            if hrtfOn, let set = hrtfSet {
+                let loc = SpatialMath.localAngles(azimuth: max(-Float.pi, min(Float.pi, to.azimuth * speakerWidth)),
+                                                  elevation: to.elevation, yaw: h1, pitch: p1, roll: r1)
+                hrtfTarget(sourceIndex, azimuth: loc.azimuth, elevation: loc.elevation, set)
+            }
         }
+        // Parlantes estéreo con HRTF (modo sin escena): voces 8 y 9, más la exageración arriba de 100 %.
+        var stereoShelf = (Float(1), Float(1), Float(1), Float(1))
+        if hrtfOn && !sceneEnabled, let set = hrtfSet {
+            let ll = SpatialMath.localAngles(azimuth: max(-Float.pi, min(Float.pi, leftAzimuth * speakerWidth)),
+                                             elevation: leftElevation, yaw: h1, pitch: p1, roll: r1)
+            let rl = SpatialMath.localAngles(azimuth: max(-Float.pi, min(Float.pi, rightAzimuth * speakerWidth)),
+                                             elevation: rightElevation, yaw: h1, pitch: p1, roll: r1)
+            hrtfTarget(DSP.maxSpatialSources, azimuth: ll.azimuth, elevation: ll.elevation, set)
+            hrtfTarget(DSP.maxSpatialSources + 1, azimuth: rl.azimuth, elevation: rl.elevation, set)
+            if strength > 1 {
+                let a = HeadModel.feeds(azimuth: ll.azimuth, elevation: ll.elevation, heightCue: 1, maxITD: 0, strength: strength - 1)
+                let b = HeadModel.feeds(azimuth: rl.azimuth, elevation: rl.elevation, heightCue: 1, maxITD: 0, strength: strength - 1)
+                stereoShelf = (a.shelfLeft, a.shelfRight, b.shelfLeft, b.shelfRight)
+            }
+        }
+        let hrTaps = hrtfSet?.taps ?? 0
         if sceneEnabled && roomOn {
             let target = SIMD4<Float>(Float(fdnDelay.0), Float(fdnDelay.1), Float(fdnDelay.2), Float(fdnDelay.3))
             if fdnFresh { fdnDCur = target; fdnGCur = fdnG; fdnFresh = false }
@@ -1060,6 +1178,17 @@ final class DSP {
                         let targetMix = spatialMix1[sourceIndex]
                         let leftGain = startMix.left + (targetMix.left - startMix.left) * t
                         let rightGain = startMix.right + (targetMix.right - startMix.right) * t
+                        if hrtfOn && hrTaps > 0 {
+                            let (hl, hr) = hrtfRun(sourceIndex, band, t, hrTaps)
+                            let g = srcG0[sourceIndex] + (srcG1[sourceIndex] - srcG0[sourceIndex]) * t
+                            let aL = startMix.shelfLeft + (targetMix.shelfLeft - startMix.shelfLeft) * t
+                            let aR = startMix.shelfRight + (targetMix.shelfRight - startMix.shelfRight) * t
+                            let so = sourceIndex * 4
+                            sceneL += shelf(hl, aL, so) * g * leftGain
+                            sceneR += shelf(hr, aR, so + 2) * g * rightGain
+                            roomScratch[sourceIndex] = band * g
+                            continue
+                        }
                         let leftDelay = startMix.delayLeft + (targetMix.delayLeft - startMix.delayLeft) * t
                         let rightDelay = startMix.delayRight + (targetMix.delayRight - startMix.delayRight) * t
                         let write = spatialDelayWrite[sourceIndex]
@@ -1086,6 +1215,13 @@ final class DSP {
                     }
                     l = sceneL
                     r = sceneR
+                } else if hrtfOn && hrTaps > 0 {
+                    // Parlantes estéreo con HRTF medidas.
+                    let (al, ar) = hrtfRun(DSP.maxSpatialSources, rgL[w], t, hrTaps)
+                    let (bl, br) = hrtfRun(DSP.maxSpatialSources + 1, rgR[w], t, hrTaps)
+                    let vo = DSP.maxSpatialSources * 4
+                    l = (shelf(al, stereoShelf.0, vo) + shelf(bl, stereoShelf.2, vo + 4)) * DSP.hrtfStereoGain
+                    r = (shelf(ar, stereoShelf.1, vo + 2) + shelf(br, stereoShelf.3, vo + 6)) * DSP.hrtfStereoGain
                 } else {
                     // Simula los parlantes estéreo existentes con nivel y demora interaural.
                     let leftSpeaker = readFrac(rgL, mix0.left.delayLeft + (mix1.left.delayLeft - mix0.left.delayLeft) * t)
@@ -1107,6 +1243,19 @@ final class DSP {
             }
             w = (w + 1) & mask
 
+            if hpOn {
+                l *= hpPre; r *= hpPre
+                for f in 0..<hpCount {
+                    let c = hpCur[f], o = f * 4
+                    let yl = c.b0 * l + hpState[o]
+                    hpState[o] = c.b1 * l - c.a1 * yl + hpState[o + 1]
+                    hpState[o + 1] = c.b2 * l - c.a2 * yl
+                    let yr = c.b0 * r + hpState[o + 2]
+                    hpState[o + 2] = c.b1 * r - c.a1 * yr + hpState[o + 3]
+                    hpState[o + 3] = c.b2 * r - c.a2 * yr
+                    l = yl; r = yr
+                }
+            }
             l = softClip(l); r = softClip(r)
             peakOut = max(peakOut, max(abs(l), abs(r)))
             if let rOut {

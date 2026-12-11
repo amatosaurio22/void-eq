@@ -303,6 +303,10 @@ struct SpatialSceneEditorView: View {
                 Text(String(format: "AHORA %.1f%% CPU", model.dspLoad * 100))
                     .font(NT.mono(8)).tracking(1).foregroundStyle(NT.dim)
             }
+            optionRow("HRTF MEDIDAS",
+                      HRTFSet.shared == nil ? "NO SE ENCONTRARON LOS DATOS"
+                          : "CABEZA Y OREJAS REALES (SADIE II, U. DE YORK) EN VEZ DE LA ESFERA",
+                      cost: c?.hrtf, on: $model.s.hrtf)
             optionRow("DISTANCIA REAL", "AIRE, CAMPO CERCANO (<1 M) Y MÁS VOLUMEN DE CERCA",
                       cost: c?.distance, on: $model.s.distanceCues)
             optionRow("COLA BINAURAL",
@@ -311,6 +315,10 @@ struct SpatialSceneEditorView: View {
                       cost: c?.binauralTail, on: $model.s.binauralTail)
             optionRow("PREDICCIÓN DE GIRO", "ADELANTA EL HEAD TRACKING ~50 MS Y SUAVIZA MENOS",
                       cost: c?.headPredict, on: $model.s.headPredict)
+            optionRow("CORRECCIÓN SONY WH-1000XM5",
+                      HeadphoneEQ.sony == nil ? "NO SE ENCONTRÓ EL PERFIL"
+                          : String(format: "AUTOEQ: APLANA LOS AURICULARES · %.1f DB DE MARGEN", HeadphoneEQ.sony!.preampDB),
+                      cost: c?.headphoneEQ, on: $model.s.headphoneEQ)
             HStack(spacing: 8) {
                 Text(c.map { String(format: "MEDIDO EN ESTA MAC · ESCENA SIN OPCIONES %.1f%% DE UN NÚCLEO", $0.base) }
                      ?? "MIDIENDO EL CONSUMO EN ESTA MAC…")

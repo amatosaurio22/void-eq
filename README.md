@@ -111,6 +111,8 @@ Vienen apagadas. Cada una muestra cuánto CPU suma, **medido en tu Mac** con la 
 |---|---|---|
 | **DISTANCIA REAL** | pasabajos de aire $f_c = 24\,000/d$ Hz (lejos suena más opaco), campo cercano debajo de 1 m (el oído de ese lado +2.4 dB, el otro −2.9 dB a 0.6 m) y hasta +4 dB de cerca | +0.02 % de un núcleo |
 | **COLA BINAURAL** | la cola se arma en medio/lado: el lado se filtra debajo de 500 Hz (graves coherentes como en una cabeza real) y 4 allpass de Schroeder la difunden. Correlación L/R de la cola en graves: −0.36 → +0.76; agudos ≈ 0 | +0.07 % |
+| **HRTF MEDIDAS** | reemplaza la esfera por respuestas medidas de una cabeza con orejas (SADIE II, sujeto D2, University of York, Apache 2.0). Cada fuente (y los dos parlantes en modo estéreo) se convuelve con 160 coeficientes por oído, interpolando las 4 direcciones más cercanas de una grilla de 5° × 10° y fundiendo filtro viejo y nuevo en cada bloque. INTENSIDAD 3D: debajo de 100 % mezcla hacia el filtro de frente, arriba suma la sombra del modelo de esfera | +0.6 % |
+| **CORRECCIÓN SONY WH-1000XM5** | perfil de AutoEq (MIT): preamp −6.2 dB y 10 filtros que aplanan los auriculares; va al final, con o sin espacial | +0.07 % |
 | **PREDICCIÓN DE GIRO** | estima la velocidad del giro y adelanta la escena hasta 50 ms (máx. ±15°); el suavizado baja de 90 a 45 ms | ≈ 0 % |
 
 El campo cercano y el filtro de aire se deslizan como la posición: moviendo un parlante con las opciones prendidas el test de chasquidos sigue en ×1.2.

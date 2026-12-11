@@ -12,7 +12,7 @@ enum DSPSelfTest {
             var p = DSPParams()
             p.sceneEnabled = true
             p.room.enabled = room
-            p.distanceCues = opts; p.binauralTail = opts
+            p.distanceCues = opts; p.binauralTail = opts; p.hrtf = opts
             p.sources = [
                 SpatialDSPSource(active: true, azimuth: -0.5, distanceMeters: 1.5),
                 SpatialDSPSource(active: true, azimuth: 0.5, distanceMeters: 1.5),
@@ -54,6 +54,7 @@ enum DSPSelfTest {
         earLevels()
         turnAround()
         options()
+        hrtfCheck()
         for (room, opts) in [(false, false), (true, false), (false, true), (true, true)] {
             let still = measure(moving: false, room: room, opts: opts), move = measure(moving: true, room: room, opts: opts)
             print(String(format: "opciones=%@ sala=%@  quieto=%.5f  moviendo=%.5f  (×%.1f)", opts ? "sí" : "no", room ? "sí" : "no",
@@ -227,5 +228,36 @@ enum DSPSelfTest {
         func lp(_ x: [Float], _ fc: Float) -> [Float] { let k = 1 - expf(-2 * .pi * fc / 48000); var y: Float = 0; return x.map { y += k * ($0 - y); return y } }
         func hp(_ x: [Float], _ fc: Float) -> [Float] { let l = lp(x, fc); return zip(x, l).map { $0 - $1 } }
         return (corr(lp(lp(L, 300), 300), lp(lp(Rr, 300), 300)), corr(hp(hp(L, 2000), 2000), hp(hp(Rr, 2000), 2000)))
+    }
+
+    /// HRTF medidas: niveles por ángulo (escena y estéreo), comparados con el modelo de esfera, y CPU.
+    static func hrtfCheck() {
+        print("HRTF cargadas:", HRTFSet.shared != nil, "· corrección XM5:", HeadphoneEQ.sony?.filters.count ?? 0, "filtros")
+        for hrtf in [false, true] {
+            print(hrtf ? "HRTF SADIE II" : "ESFERA", "— ángulo: graves L/R · agudos L/R (dB)")
+            for az: Float in [0, 30, 90, 150, 180] {
+                var q = DSPParams(); q.sceneEnabled = true; q.crossfeed = 0; q.hrtf = hrtf
+                q.sources = [SpatialDSPSource(active: true, azimuth: az * .pi / 180, distanceMeters: 1.2)]
+                let lo = measure(q, freq: 200), hi = measure(q, freq: 6000)
+                print(String(format: "  %4.0f°  %5.1f/%5.1f · %5.1f/%5.1f", az, lo.0, lo.1, hi.0, hi.1))
+            }
+            var st = DSPParams(); st.crossfeed = 0; st.hrtf = hrtf
+            let lo = measure(st, freq: 200), hi = measure(st, freq: 1000)
+            print(String(format: "  estéreo (L=R): 200 Hz %5.1f/%5.1f · 1 kHz %5.1f/%5.1f", lo.0, lo.1, hi.0, hi.1))
+        }
+        var p = DSPParams()
+        p.sceneEnabled = true; p.room.enabled = true
+        p.sources = (0..<8).map { i in SpatialDSPSource(active: true, azimuth: Float(i) / 8 * 2 * .pi - .pi, distanceMeters: 1.5) }
+        let base = DSPBench.percent(p)
+        var h = p; h.hrtf = true
+        var e = p; e.headphoneEQ = true
+        print(String(format: "CPU 8 parlantes + sala: %.2f%% · con HRTF %.2f%% · con corrección XM5 %.2f%%", base, DSPBench.percent(h), DSPBench.percent(e)))
+        var eqp = DSPParams(); eqp.spatialOn = false; eqp.headphoneEQ = true
+        for f in [100.0, 1000, 2450, 3000, 10000] {
+            let v = measure(eqp, freq: f)
+            var off = DSPParams(); off.spatialOn = false
+            let o = measure(off, freq: f)
+            print(String(format: "  XM5 %5.0f Hz: %+.1f dB", f, v.0 - o.0))
+        }
     }
 }

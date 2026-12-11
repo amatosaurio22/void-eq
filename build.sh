@@ -46,6 +46,7 @@ plutil -replace CFBundleName -string "$NAME" "$APP/Contents/Info.plist"
 plutil -replace CFBundleDisplayName -string "$NAME" "$APP/Contents/Info.plist"
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp THIRD_PARTY_NOTICES.txt "$APP/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+cp Resources/hrtf-sadie-d2.bin Resources/autoeq-sony-wh-1000xm5.txt "$APP/Contents/Resources/"
 ditto --noextattr --norsrc "$TRACKER_BIN" "$APP/Contents/Helpers/sony-head-tracker-macos"
 chmod 755 "$APP/Contents/Helpers/sony-head-tracker-macos"
 # Firma: con un certificado local fijo, macOS mantiene los permisos (Monitoreo de entrada,
