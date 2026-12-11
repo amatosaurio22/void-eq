@@ -23,11 +23,16 @@ struct Settings: Codable, Equatable {
     var savedPresets: [SavedPreset] = []
     var invertSony = false
     var headCalibration = HeadCalibration()
+    // Opciones avanzadas del espacial (apagadas: cada una cuesta algo de CPU)
+    var distanceCues = false
+    var binauralTail = false
+    var headPredict = false
 
     private enum CodingKeys: String, CodingKey {
         case enabled, gains, eqOn, spatialOn, width, crossfeed, spatialStrength, headTracking, headAmount, preset, savedPresets, invertSony
         case leftSpeakerAzimuth, rightSpeakerAzimuth, leftSpeakerElevation, rightSpeakerElevation
         case speakerSceneEnabled, virtualSpeakers, scenePreset, room, headCalibration
+        case distanceCues, binauralTail, headPredict
     }
 
     init() {}
@@ -56,6 +61,9 @@ struct Settings: Codable, Equatable {
         virtualSpeakers = Self.normalizedSpeakers(decodedSpeakers)
         room = try c.decodeIfPresent(RoomAcoustics.self, forKey: .room) ?? RoomAcoustics()
         headCalibration = (try? c.decodeIfPresent(HeadCalibration.self, forKey: .headCalibration)) ?? HeadCalibration()
+        distanceCues = try c.decodeIfPresent(Bool.self, forKey: .distanceCues) ?? false
+        binauralTail = try c.decodeIfPresent(Bool.self, forKey: .binauralTail) ?? false
+        headPredict = try c.decodeIfPresent(Bool.self, forKey: .headPredict) ?? false
         scenePreset = String((try c.decodeIfPresent(String.self, forKey: .scenePreset) ?? SpatialScenePreset.custom).prefix(24))
         savedPresets = (try c.decodeIfPresent([SavedPreset].self, forKey: .savedPresets) ?? [])
             .filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -138,6 +146,14 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var outLevel: Float = 0
+    /// CPU que usa el DSP en vivo (fracción de un núcleo).
+    @Published var dspLoad: Float = 0
+    /// Costo medido de cada opción avanzada en esta Mac (nil = midiendo).
+    @Published var optionCosts: DSPBench.Costs?
+    private var costsTask: Task<Void, Never>?
+    private var lastRawYaw: Double?
+    private var lastYawTime: TimeInterval = 0
+    private var yawVelocity: Double = 0
     @Published private(set) var eqPreamp: Float = 0
     @Published private(set) var eqResponse: [Double] = []
 
@@ -186,6 +202,8 @@ final class AppModel: ObservableObject {
                 }
                 let l = self.engine.running ? self.engine.dsp.outputLevel() : 0
                 if abs(l - self.outLevel) > 0.005 { self.outLevel = l }
+                let load = self.engine.running ? self.engine.dsp.cpuLoad() : 0
+                if abs(load - self.dspLoad) > 0.0005 { self.dspLoad = load }
                 let now = Date()
                 if self.s.headTracking && now.timeIntervalSince(self.lastHeadTrackingAudioLog) >= 2 {
                     self.lastHeadTrackingAudioLog = now
@@ -287,6 +305,11 @@ final class AppModel: ObservableObject {
     }
 
     private func pushDSP() {
+        engine.dsp.apply(dspParams())
+    }
+
+    /// Parámetros del DSP para los ajustes actuales (también los usa la medición de CPU).
+    func dspParams() -> DSPParams {
         let toRad: Float = .pi / 180
         var p = DSPParams()
         p.gains = s.gains
@@ -315,7 +338,22 @@ final class AppModel: ObservableObject {
             src.channel = speaker.channel.dspIndex
             return src
         }
-        engine.dsp.apply(p)
+        p.distanceCues = s.distanceCues
+        p.binauralTail = s.binauralTail
+        p.headPredict = s.headPredict
+        return p
+    }
+
+    /// Mide en segundo plano cuánto suma cada opción avanzada con la escena actual.
+    func measureOptionCosts() {
+        costsTask?.cancel()
+        optionCosts = nil
+        let p = dspParams()
+        costsTask = Task { [weak self] in
+            let c = await Task.detached(priority: .utility) { DSPBench.costs(for: p) }.value
+            guard !Task.isCancelled else { return }
+            self?.optionCosts = c
+        }
     }
 
     private func roomParams() -> RoomDSPParams {
@@ -335,6 +373,21 @@ final class AppModel: ObservableObject {
 
     private func pushHead(_ yaw: Double, pitch: Double, roll: Double) {
         guard s.spatialOn, s.headTracking else { engine.dsp.setHead(0, pitch: 0, roll: 0); return }
+        var yaw = yaw
+        // Predicción: el sensor llega cada ~40 ms y con algo de demora; se adelanta el giro
+        // según su velocidad (máx. ±15°) para que la escena no "llegue tarde".
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastRawYaw, now - lastYawTime > 0.005, now - lastYawTime < 0.3 {
+            let v = remainder(yaw - last, 2 * .pi) / (now - lastYawTime)
+            yawVelocity += (v - yawVelocity) * 0.5
+        } else {
+            yawVelocity = 0
+        }
+        lastRawYaw = yaw; lastYawTime = now
+        if s.headPredict {
+            let lead = max(-0.26, min(0.26, yawVelocity * 0.05))
+            yaw = remainder(yaw + lead, 2 * .pi)
+        }
         let a = Double(s.headAmount)
         // Intensidad del giro sin salto en la espalda: θ·a cortaba en ±180° (a 60 %, +180° → +108°
         // y −180° → −108°). θ − (1 − a)·sin θ se parece a θ·a cerca del frente y llega justo a ±180°.

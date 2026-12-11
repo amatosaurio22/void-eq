@@ -6,12 +6,13 @@ import CoreAudio
 enum DSPSelfTest {
     static func run() {
         let sr = 48000.0, block = 256, seconds = 3.0
-        func measure(moving: Bool, room: Bool) -> Float {
+        func measure(moving: Bool, room: Bool, opts: Bool = false) -> Float {
             let dsp = DSP()
             dsp.setSampleRate(sr)
             var p = DSPParams()
             p.sceneEnabled = true
             p.room.enabled = room
+            p.distanceCues = opts; p.binauralTail = opts
             p.sources = [
                 SpatialDSPSource(active: true, azimuth: -0.5, distanceMeters: 1.5),
                 SpatialDSPSource(active: true, azimuth: 0.5, distanceMeters: 1.5),
@@ -52,9 +53,10 @@ enum DSPSelfTest {
         }
         earLevels()
         turnAround()
-        for room in [false, true] {
-            let still = measure(moving: false, room: room), move = measure(moving: true, room: room)
-            print(String(format: "sala=%@  quieto=%.5f  moviendo=%.5f  (×%.1f)", room ? "sí" : "no",
+        options()
+        for (room, opts) in [(false, false), (true, false), (false, true), (true, true)] {
+            let still = measure(moving: false, room: room, opts: opts), move = measure(moving: true, room: room, opts: opts)
+            print(String(format: "opciones=%@ sala=%@  quieto=%.5f  moviendo=%.5f  (×%.1f)", opts ? "sí" : "no", room ? "sí" : "no",
                          still, move, move / max(still, 1e-9)))
         }
     }
@@ -142,5 +144,88 @@ enum DSPSelfTest {
         }
         let still = run(turning: false), turn = run(turning: true)
         print(String(format: "giro 170°→190° en 2 s: salto máximo de balance L/R entre bloques de 5 ms = %.2f dB (quieto %.2f dB)", turn, still))
+    }
+
+    /// Costo de CPU y efecto medido de cada opción avanzada, con 8 parlantes y sala.
+    static func options() {
+        var p = DSPParams()
+        p.sceneEnabled = true
+        p.room.enabled = true
+        p.sources = (0..<8).map { i in
+            SpatialDSPSource(active: true, azimuth: Float(i) / 8 * 2 * .pi - .pi,
+                             distanceMeters: i % 2 == 0 ? 0.6 : 2.6, channel: i % 2 + 1)
+        }
+        let c = DSPBench.costs(for: p)
+        print(String(format: "CPU (8 parlantes + sala, %% de un núcleo): base %.2f · distancia +%.2f · cola +%.2f · predicción +%.2f",
+                     c.base, c.distance, c.binauralTail, c.headPredict))
+        // Efecto: nivel por oído de una fuente a 90° a 0.6 m y a 2.6 m, con y sin DISTANCIA REAL.
+        func ears(_ dist: Float, _ on: Bool, freq: Double) -> (Float, Float) {
+            var q = DSPParams(); q.sceneEnabled = true; q.crossfeed = 0; q.distanceCues = on
+            q.sources = [SpatialDSPSource(active: true, azimuth: .pi / 2, distanceMeters: dist)]
+            return measure(q, freq: freq)
+        }
+        for d: Float in [0.6, 2.6] {
+            let a = ears(d, false, freq: 200), b = ears(d, true, freq: 200)
+            let ah = ears(d, false, freq: 8000), bh = ears(d, true, freq: 8000)
+            print(String(format: "a %.1f m, 90°: graves L/R %.1f/%.1f → %.1f/%.1f dB · 8 kHz L/R %.1f/%.1f → %.1f/%.1f dB",
+                         d, a.0, a.1, b.0, b.1, ah.0, ah.1, bh.0, bh.1))
+        }
+        // Cola binaural: correlación L/R de la cola en graves (<300 Hz) y agudos (>2 kHz).
+        for on in [false, true] {
+            var q = DSPParams(); q.sceneEnabled = true; q.crossfeed = 0; q.room.enabled = true; q.binauralTail = on
+            q.sources = [SpatialDSPSource(active: true, azimuth: 0, distanceMeters: 1.5)]
+            let (lo, hi) = tailCoherence(q)
+            print(String(format: "cola %@: correlación L/R graves %.2f · agudos %.2f", on ? "binaural" : "normal  ", lo, hi))
+        }
+    }
+
+    /// Nivel RMS en dB por oído para un seno de `freq`, después de que se estabiliza.
+    static func measure(_ p: DSPParams, freq: Double) -> (Float, Float) {
+        let sr = 48000.0, block = 512
+        let dsp = DSP(); dsp.setSampleRate(sr); dsp.apply(p, reset: true)
+        let inBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+        let outBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+        defer { inBuf.deallocate(); outBuf.deallocate() }
+        var inList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: inBuf))
+        var outList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: outBuf))
+        var ph = 0.0, eL: Double = 0, eR: Double = 0, cnt = 0
+        for b in 0..<60 {
+            for i in 0..<block { let x = Float(sin(ph)) * 0.25; ph += 2 * .pi * freq / sr; inBuf[2*i] = x; inBuf[2*i+1] = x }
+            dsp.process(&inList, &outList)
+            if b >= 30 { for i in 0..<block { eL += Double(outBuf[2*i] * outBuf[2*i]); eR += Double(outBuf[2*i+1] * outBuf[2*i+1]); cnt += 1 } }
+        }
+        let ref = 0.25 * 0.25 / 2
+        return (Float(10 * log10(eL / Double(cnt) / ref + 1e-12)), Float(10 * log10(eR / Double(cnt) / ref + 1e-12)))
+    }
+
+    /// Correlación entre oídos de la cola sola (después de cortar un ruido), en dos bandas.
+    static func tailCoherence(_ p: DSPParams) -> (Float, Float) {
+        let sr = 48000.0, block = 512
+        let dsp = DSP(); dsp.setSampleRate(sr); dsp.apply(p, reset: true)
+        let inBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+        let outBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+        defer { inBuf.deallocate(); outBuf.deallocate() }
+        var inList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: inBuf))
+        var outList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: outBuf))
+        var seed: UInt32 = 7
+        var L: [Float] = [], Rr: [Float] = []
+        for b in 0..<200 {
+            for i in 0..<block {
+                seed = seed &* 1664525 &+ 1013904223
+                let x: Float = b < 100 ? (Float(seed >> 8) / Float(1 << 24) - 0.5) * 0.5 : 0
+                inBuf[2*i] = x; inBuf[2*i+1] = x
+            }
+            dsp.process(&inList, &outList)
+            // Se mide la cola sola: de 20 a 420 ms después de cortar el ruido.
+            if b >= 102 && b < 140 { for i in 0..<block { L.append(outBuf[2*i]); Rr.append(outBuf[2*i+1]) } }
+        }
+        func corr(_ a: [Float], _ b: [Float]) -> Float {
+            var ab: Float = 0, aa: Float = 0, bb: Float = 0
+            for i in 0..<a.count { ab += a[i] * b[i]; aa += a[i] * a[i]; bb += b[i] * b[i] }
+            return ab / max(1e-12, sqrtf(aa * bb))
+        }
+        func lp(_ x: [Float], _ fc: Float) -> [Float] { let k = 1 - expf(-2 * .pi * fc / 48000); var y: Float = 0; return x.map { y += k * ($0 - y); return y } }
+        func hp(_ x: [Float], _ fc: Float) -> [Float] { let l = lp(x, fc); return zip(x, l).map { $0 - $1 } }
+        return (corr(lp(lp(L, 300), 300), lp(lp(Rr, 300), 300)), corr(hp(hp(L, 2000), 2000), hp(hp(Rr, 2000), 2000)))
     }
 }

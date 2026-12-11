@@ -30,6 +30,10 @@ private struct PreparedSpatialSource {
     var distanceMeters: Float = 1.2
     var isTreble = false
     var channel = 0
+    /// Filtro de aire (pasabajos de un polo): 1 = sin filtro. Solo con DISTANCIA REAL.
+    var airA: Float = 1
+    /// Campo cercano 0…1 (parlante a menos de 1 m): agranda la diferencia entre oídos.
+    var nearField: Float = 0
 }
 
 private struct EarFeeds {
@@ -109,6 +113,10 @@ struct DSPParams: Equatable {
     var sceneEnabled = false
     var sources: [SpatialDSPSource] = []
     var room = RoomDSPParams()
+    // Opciones avanzadas (apagadas por defecto)
+    var distanceCues = false    // aire + campo cercano + más volumen de cerca
+    var binauralTail = false    // cola con coherencia entre oídos de una cabeza real
+    var headPredict = false     // predicción del giro: suavizado más corto
 }
 
 /// Sala virtual: reflexiones tempranas por fuentes imagen (6 superficies) + cola difusa corta.
@@ -293,6 +301,7 @@ final class DSP {
     private var pLeftAzimuth: Float = -.pi / 6, pRightAzimuth: Float = .pi / 6
     private var pLeftElevation: Float = 0, pRightElevation: Float = 0
     private var pSceneEnabled = false
+    private var pBinTail = false, pHeadSmooth: Float = 0.09
     private var pEQ = true, pSpatial = true, dirty = true, pReset = false, pSpatialReset = false
 
     // solo hilo de audio
@@ -304,6 +313,17 @@ final class DSP {
     private var leftAzimuth: Float = -.pi / 6, rightAzimuth: Float = .pi / 6
     private var leftElevation: Float = 0, rightElevation: Float = 0
     private var sceneEnabled = false
+    private var binTail = false, headSmooth: Float = 0.09
+    // Cola binaural: pasabajos de medio y lado + 4 allpass de Schroeder (2 por canal).
+    private var tailMLP: Float = 0, tailSLP: Float = 0, tailLowA: Float = 0.06
+    private let apBuf: UnsafeMutablePointer<Float>
+    private var apIdx = (0, 0, 0, 0), apLen = (211, 467, 293, 571)
+    private let airState: UnsafeMutablePointer<Float>
+    // Campo cercano y filtro de aire suavizados (si saltan entre bloques, al mover hacen clic).
+    private let srcNF: UnsafeMutablePointer<Float>, srcAir: UnsafeMutablePointer<Float>
+    // Carga del DSP: tiempo de proceso / duración del bloque, promediado.
+    private var loadEMA: Float = 0
+    private let tickToNs: Double
     private var lpL: Float = 0, lpR: Float = 0
     private let ringSize = 1024
     private var mask: Int { ringSize - 1 }
@@ -320,6 +340,58 @@ final class DSP {
 
     /// Buffers de entrada del dispositivo de salida que hay que saltear (los del tap vienen después).
     var skipInputBuffers = 0
+
+    // Los buffers son punteros crudos (sin ARC en el hilo de audio): se liberan acá.
+    // Importa para las instancias que se crean para medir el costo de cada opción.
+    deinit {
+        airState.deallocate()
+        srcNF.deallocate()
+        srcAir.deallocate()
+        apBuf.deallocate()
+        cfL.deallocate()
+        cfR.deallocate()
+        cur.deallocate()
+        fdnLines.deallocate()
+        lock.deallocate()
+        pend.deallocate()
+        rgL.deallocate()
+        rgR.deallocate()
+        roomLP.deallocate()
+        roomMix0.deallocate()
+        roomMix1.deallocate()
+        roomRing.deallocate()
+        roomScratch.deallocate()
+        roomTapCur.deallocate()
+        roomTapPend.deallocate()
+        shelfState.deallocate()
+        spatialCur.deallocate()
+        spatialDelayLeft.deallocate()
+        spatialDelayRight.deallocate()
+        spatialMix0.deallocate()
+        spatialMix1.deallocate()
+        spatialPend.deallocate()
+        spatialState.deallocate()
+        srcAz.deallocate()
+        srcEl.deallocate()
+        srcG0.deallocate()
+        srcG1.deallocate()
+        srcReady.deallocate()
+        tapAz.deallocate()
+        tapD0.deallocate()
+        tapD1.deallocate()
+        tapEl.deallocate()
+        tapG0.deallocate()
+        tapG1.deallocate()
+        tapReady.deallocate()
+        z.deallocate()
+    }
+
+    /// Fracción de un núcleo que usa el DSP (0.02 = 2 %).
+    func cpuLoad() -> Float {
+        os_unfair_lock_lock(lock)
+        defer { os_unfair_lock_unlock(lock) }
+        return loadEMA
+    }
 
     func outputLevel() -> Float {
         os_unfair_lock_lock(lock)
@@ -349,6 +421,13 @@ final class DSP {
         spatialDelayRight = .allocate(capacity: DSP.maxSpatialSources * spatialDelaySize)
         spatialDelayRight.initialize(repeating: 0, count: DSP.maxSpatialSources * spatialDelaySize)
         let ns = DSP.maxSpatialSources
+        apBuf = .allocate(capacity: 4 * 1024); apBuf.initialize(repeating: 0, count: 4 * 1024)
+        airState = .allocate(capacity: ns); airState.initialize(repeating: 0, count: ns)
+        srcNF = .allocate(capacity: ns); srcNF.initialize(repeating: 0, count: ns)
+        srcAir = .allocate(capacity: ns); srcAir.initialize(repeating: 1, count: ns)
+        var tb = mach_timebase_info_data_t()
+        mach_timebase_info(&tb)
+        tickToNs = Double(tb.numer) / Double(max(1, tb.denom))
         srcAz = .allocate(capacity: ns); srcAz.initialize(repeating: 0, count: ns)
         srcEl = .allocate(capacity: ns); srcEl.initialize(repeating: 0, count: ns)
         srcG0 = .allocate(capacity: ns); srcG0.initialize(repeating: 0, count: ns)
@@ -402,6 +481,11 @@ final class DSP {
         var sourceTmp = Array(repeating: PreparedSpatialSource(), count: DSP.maxSpatialSources)
         for i in 0..<min(p.sources.count, DSP.maxSpatialSources) {
             let source = p.sources[i]
+            let d: Float = source.distanceMeters.isFinite ? max(0.5, min(3, source.distanceMeters)) : 1.2
+            // Aire: más lejos, menos agudos (exagerado respecto del aire real, como en los juegos).
+            let airFc = 24000 / d
+            let airA: Float = !p.distanceCues || airFc >= Float(sampleRate) * 0.4
+                ? 1 : 1 - expf(-2 * .pi * airFc / Float(sampleRate))
             let low = max(20, min(source.lowCutHz, Float(sampleRate * 0.45)))
             let high = max(low + 1, min(source.highCutHz, Float(sampleRate * 0.45)))
             sourceTmp[i] = PreparedSpatialSource(
@@ -411,12 +495,14 @@ final class DSP {
                 lowPass: Self.crossoverCoeffs(frequency: high, sampleRate: sampleRate, highPass: false),
                 highPass: Self.crossoverCoeffs(frequency: low, sampleRate: sampleRate, highPass: true),
                 gain: (source.gain.isFinite ? max(0, min(4, source.gain)) : 1)
-                    * min(1, 1.2 / (source.distanceMeters.isFinite ? max(0.5, min(3, source.distanceMeters)) : 1.2)),
+                    * min(p.distanceCues ? 1.6 : 1, 1.2 / d),
                 azimuth: source.azimuth.isFinite ? max(-Float.pi, min(Float.pi, source.azimuth)) : 0,
                 elevation: source.elevation.isFinite ? max(-Float.pi / 3, min(Float.pi / 3, source.elevation)) : 0,
                 distanceMeters: source.distanceMeters.isFinite ? max(0.5, min(3, source.distanceMeters)) : 1.2,
                 isTreble: source.isTreble,
-                channel: max(0, min(2, source.channel))
+                channel: max(0, min(2, source.channel)),
+                airA: airA,
+                nearField: p.distanceCues ? max(0, min(1, (1 - d) / 0.5)) : 0
             )
         }
         // Normaliza la energía: varias fuentes que reproducen el mismo canal y banda se suman.
@@ -447,6 +533,8 @@ final class DSP {
         pLeftElevation = p.leftElevation.isFinite ? max(-Float.pi / 3, min(Float.pi / 3, p.leftElevation)) : 0
         pRightElevation = p.rightElevation.isFinite ? max(-Float.pi / 3, min(Float.pi / 3, p.rightElevation)) : 0
         pSceneEnabled = p.sceneEnabled
+        pBinTail = p.binauralTail
+        pHeadSmooth = p.headPredict ? 0.045 : 0.09
         for i in 0..<room.taps.count { roomTapPend[i] = room.taps[i] }
         pRoomOn = p.sceneEnabled && p.room.enabled
         pFdnDelay = room.fdnDelay; pFdnG = room.fdnG; pFdnA = room.fdnA; pTailGain = room.tailGain
@@ -576,8 +664,17 @@ final class DSP {
         let local = SpatialMath.localAngles(azimuth: azimuth, elevation: source.elevation,
                                             yaw: yaw, pitch: pitch, roll: roll)
         let heightCue: Float = source.isTreble ? 1 + 0.18 * sinf(local.elevation) : 1
-        return HeadModel.feeds(azimuth: local.azimuth, elevation: local.elevation,
-                               heightCue: heightCue, maxITD: maxITD, strength: strength)
+        let f = HeadModel.feeds(azimuth: local.azimuth, elevation: local.elevation,
+                                heightCue: heightCue, maxITD: maxITD, strength: strength)
+        guard source.nearField > 0 else { return f }
+        // Campo cercano: con el parlante a menos de 1 m el oído de ese lado recibe bastante más
+        // que el otro (la cabeza tapa más y la distancia a cada oído cambia mucho).
+        let x = sinf(local.azimuth) * cosf(local.elevation)       // + = derecha
+        let nf = source.nearField * abs(x) * min(1.5, strength)
+        let near: Float = 1 + 0.4 * nf, far: Float = max(0.2, 1 - 0.35 * nf)
+        return EarFeeds(left: f.left * (x < 0 ? near : far), right: f.right * (x > 0 ? near : far),
+                        delayLeft: f.delayLeft, delayRight: f.delayRight,
+                        shelfLeft: f.shelfLeft, shelfRight: f.shelfRight)
     }
 
     @inline(__always) private func readSpatialDelay(_ buffer: UnsafeMutablePointer<Float>,
@@ -664,9 +761,33 @@ final class DSP {
         fdnLines[2 * fs + fw] = input + fb[2]
         fdnLines[3 * fs + fw] = -input + fb[3]
         fdnWrite = (fw + 1) & fMask
-        outL += (o[0] + o[2]) * tailGain
-        outR += (o[1] + o[3]) * tailGain
+        var tl = (o[0] + o[2]) * tailGain, tr = (o[1] + o[3]) * tailGain
+        if binTail {
+            // Coherencia entre oídos como en una cabeza real: los graves (< ~500 Hz) llegan casi
+            // iguales a los dos oídos y los agudos independientes; los allpass la vuelven más densa.
+            let m = (tl + tr) * 0.5, sd = (tl - tr) * 0.5
+            tailMLP += tailLowA * (m - tailMLP)
+            tailSLP += tailLowA * (sd - tailSLP)
+            let mm = allpass(allpass(m + 0.4142 * tailMLP, 0, apLen.0), 1024, apLen.1)
+            let ss = allpass(allpass(sd - tailSLP, 2048, apLen.2), 3072, apLen.3)
+            tl = mm + ss; tr = mm - ss
+        }
+        outL += tl
+        outR += tr
         return (outL, outR)
+    }
+
+    /// Allpass de Schroeder (g = 0.6) sobre un tramo de 1024 de apBuf.
+    @inline(__always) private func allpass(_ x: Float, _ base: Int, _ len: Int) -> Float {
+        let slot = base / 1024
+        var i: Int
+        switch slot { case 0: i = apIdx.0; case 1: i = apIdx.1; case 2: i = apIdx.2; default: i = apIdx.3 }
+        let delayed = apBuf[base + i]
+        let v = x + 0.6 * delayed
+        apBuf[base + i] = v
+        i += 1; if i >= len { i = 0 }
+        switch slot { case 0: apIdx.0 = i; case 1: apIdx.1 = i; case 2: apIdx.2 = i; default: apIdx.3 = i }
+        return delayed - 0.6 * v
     }
 
     @inline(__always) private func softClip(_ x: Float) -> Float {
@@ -697,6 +818,11 @@ final class DSP {
                 for i in 0..<DSP.maxSpatialSources { spatialCur[i] = spatialPend[i] }
                 pre = pPre; width = pWidth; cross = pCross; eqOn = pEQ; spatialOn = pSpatial
                 strength = pStrength
+                if binTail != pBinTail {
+                    for i in 0..<(4 * 1024) { apBuf[i] = 0 }
+                    tailMLP = 0; tailSLP = 0
+                }
+                binTail = pBinTail; headSmooth = pHeadSmooth
                 sceneEnabled = pSceneEnabled
                 for i in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) { roomTapCur[i] = roomTapPend[i] }
                 if !roomOn && pRoomOn {
@@ -719,7 +845,7 @@ final class DSP {
                         spatialDelayLeft[i] = 0
                         spatialDelayRight[i] = 0
                     }
-                    for i in 0..<DSP.maxSpatialSources { spatialDelayWrite[i] = 0; srcReady[i] = false }
+                    for i in 0..<DSP.maxSpatialSources { spatialDelayWrite[i] = 0; srcReady[i] = false; airState[i] = 0 }
                     for i in 0..<(DSP.maxSpatialSources * DSP.roomTapsPerSource) { tapReady[i] = false }
                     pSpatialReset = false
                 }
@@ -763,6 +889,15 @@ final class DSP {
 
         let n = min(inFrames, outFrames)
         guard n > 0 else { return }
+        let tick0 = mach_absolute_time()
+        defer {
+            let used = Double(mach_absolute_time() &- tick0) * tickToNs * 1e-9
+            let load = Float(used / (Double(n) / sampleRate))
+            if os_unfair_lock_trylock(lock) {
+                loadEMA += (load - loadEMA) * 0.05
+                os_unfair_lock_unlock(lock)
+            }
+        }
 
         let sr = Float(sampleRate)
         let cfA = 1 - expf(-2 * Float.pi * 700 / sr)
@@ -771,11 +906,15 @@ final class DSP {
         shelfTK = HeadModel.radius / (2 * 343) * 2 * sr
         shelfInv = 1 / (1 + shelfTK)
         shelfA1 = (1 - shelfTK) * shelfInv
+        tailLowA = 1 - expf(-2 * .pi * 500 / sr)
+        let apScale = sr / 48000
+        apLen = (min(1023, Int(211 * apScale)), min(1023, Int(467 * apScale)),
+                 min(1023, Int(293 * apScale)), min(1023, Int(571 * apScale)))
 
         // Los dos canales pasan a ser parlantes virtuales fijos en el espacio.
         let h0 = headCur
-        // Giro de cabeza suavizado (~90 ms): el sensor manda ~25 muestras por segundo.
-        let k = min(1, Float(n) / (0.09 * sr))
+        // Giro de cabeza suavizado (~90 ms, ~45 ms con predicción): el sensor manda ~25 muestras por segundo.
+        let k = min(1, Float(n) / (headSmooth * sr))
         // Por el camino corto: de +179° a −179° son 2°, no 358° (eso hacía un barrido en la espalda).
         let h1 = remainderf(h0 + remainderf(headTarget - h0, 2 * .pi) * k, 2 * .pi)
         headCur = h1
@@ -804,9 +943,14 @@ final class DSP {
             if !srcReady[sourceIndex] {
                 srcAz[sourceIndex] = source.azimuth; srcEl[sourceIndex] = source.elevation
                 srcG1[sourceIndex] = source.gain; srcReady[sourceIndex] = true
+                srcNF[sourceIndex] = source.nearField; srcAir[sourceIndex] = source.airA
             }
             var from = source, to = source
             from.azimuth = srcAz[sourceIndex]; from.elevation = srcEl[sourceIndex]
+            from.nearField = srcNF[sourceIndex]
+            to.nearField = from.nearField + (source.nearField - from.nearField) * ks
+            srcNF[sourceIndex] = to.nearField
+            srcAir[sourceIndex] += (source.airA - srcAir[sourceIndex]) * ks
             to.azimuth = remainderf(glideAngle(from.azimuth, source.azimuth), 2 * .pi)
             to.elevation = from.elevation + (source.elevation - from.elevation) * ks
             srcAz[sourceIndex] = to.azimuth; srcEl[sourceIndex] = to.elevation
@@ -904,6 +1048,13 @@ final class DSP {
                         if source.highCutHz < sr * 0.44 {
                             band = runSpatialBiquad(band, source.lowPass, stateOffset + 4)
                             band = runSpatialBiquad(band, source.lowPass, stateOffset + 6)
+                        }
+                        let air = srcAir[sourceIndex]
+                        if air < 0.9999 {
+                            airState[sourceIndex] += air * (band - airState[sourceIndex])
+                            band = airState[sourceIndex]
+                        } else {
+                            airState[sourceIndex] = band
                         }
                         let startMix = spatialMix0[sourceIndex]
                         let targetMix = spatialMix1[sourceIndex]
