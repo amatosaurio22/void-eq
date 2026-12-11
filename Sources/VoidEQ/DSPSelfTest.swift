@@ -50,10 +50,47 @@ enum DSPSelfTest {
             }
             return worst
         }
+        earLevels()
         for room in [false, true] {
             let still = measure(moving: false, room: room), move = measure(moving: true, room: room)
             print(String(format: "sala=%@  quieto=%.5f  moviendo=%.5f  (×%.1f)", room ? "sí" : "no",
                          still, move, move / max(still, 1e-9)))
+        }
+    }
+
+    /// Nivel en cada oído (dB) de una fuente sola según el ángulo, en graves (200 Hz) y agudos (6 kHz).
+    static func earLevels() {
+        let sr = 48000.0, block = 256
+        func level(az: Float, freq: Double) -> (Float, Float) {
+            let dsp = DSP()
+            dsp.setSampleRate(sr)
+            var p = DSPParams()
+            p.crossfeed = 0
+            p.sceneEnabled = true
+            p.sources = [SpatialDSPSource(active: true, azimuth: az * .pi / 180, distanceMeters: 1.2)]
+            dsp.apply(p, reset: true)
+            let inBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+            let outBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+            var inList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
+                mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: inBuf))
+            var outList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
+                mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: outBuf))
+            var phase = 0.0, eL: Double = 0, eR: Double = 0
+            for b in 0..<200 {
+                for i in 0..<block {
+                    let x = Float(sin(phase)) * 0.25; phase += 2 * .pi * freq / sr
+                    inBuf[i * 2] = x; inBuf[i * 2 + 1] = x
+                }
+                dsp.process(&inList, &outList)
+                if b > 40 { for i in 0..<block { eL += Double(outBuf[i*2] * outBuf[i*2]); eR += Double(outBuf[i*2+1] * outBuf[i*2+1]) } }
+            }
+            let ref = 0.25 * 0.25 / 2 * Double(159 * block)
+            return (Float(10 * log10(max(1e-12, eL / ref))), Float(10 * log10(max(1e-12, eR / ref))))
+        }
+        print("ángulo   graves L/R (dB)     agudos L/R (dB)")
+        for az: Float in [0, 30, 90, 150, 170, 180, -170] {
+            let lo = level(az: az, freq: 200), hi = level(az: az, freq: 6000)
+            print(String(format: "%5.0f°   %6.1f / %6.1f     %6.1f / %6.1f", az, lo.0, lo.1, hi.0, hi.1))
         }
     }
 }

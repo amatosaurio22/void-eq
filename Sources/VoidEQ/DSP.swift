@@ -37,6 +37,50 @@ private struct EarFeeds {
     let right: Float
     let delayLeft: Float
     let delayRight: Float
+    /// Ganancia de agudos de cada oído (sombra de la cabeza, Brown–Duda): 1 = sin cambio.
+    var shelfLeft: Float = 1
+    var shelfRight: Float = 1
+}
+
+/// Modelo de cabeza esférica (Brown y Duda, 1998) + pabellón de la oreja.
+/// - Sombra: cada oído es un estante de primer orden que deja pasar los graves y multiplica
+///   los agudos por α(θ), con θ el ángulo entre la fuente y ese oído:
+///   α(θ) = (1 + α_min/2) + (1 − α_min/2)·cos(θ/θ_min · π), α_min = 0.1, θ_min = 150°
+///   (−20 dB de agudos en la sombra; normalizado para que el frente no cambie, tope +6 dB).
+/// - ITD de Woodworth: (a/c)(φ + sin φ), con φ el ángulo lateral y a = 8.75 cm.
+/// - Espalda: la oreja tapa los agudos que llegan de atrás (hasta −6 dB) y el nivel baja ~1.5 dB.
+private enum HeadModel {
+    static let radius: Float = 0.0875
+    static let alphaMin: Float = 0.1
+    static let thetaMin: Float = 150 * .pi / 180
+
+    @inline(__always) static func rawAlpha(_ theta: Float) -> Float {
+        (1 + alphaMin / 2) + (1 - alphaMin / 2) * cosf(theta / thetaMin * .pi)
+    }
+    /// Normalizado para que una fuente de frente (θ = 90° en cada oído) quede igual que sin modelo;
+    /// el oído del lado de la fuente gana como mucho +6 dB de agudos.
+    static let frontAlpha = rawAlpha(.pi / 2)
+    @inline(__always) static func alpha(_ theta: Float) -> Float { min(2, rawAlpha(theta) / frontAlpha) }
+
+    /// Ganancias, demoras y estantes de cada oído para una dirección local de la cabeza.
+    @inline(__always) static func feeds(azimuth: Float, elevation: Float, heightCue: Float,
+                                        maxITD: Float) -> EarFeeds {
+        let x = sinf(azimuth) * cosf(elevation)           // + = derecha
+        let z = -cosf(azimuth) * cosf(elevation)          // + = atrás
+        let cx = max(-1, min(1, x))
+        let back = max(0, z)
+        let pinna = 1 - 0.5 * back
+        let level = 0.7071 * (1 - 0.16 * back) * heightCue
+        let lateral = asinf(cx)
+        let itd = (lateral + sinf(lateral)) / (.pi / 2 + 1) * maxITD
+        return EarFeeds(left: level, right: level,
+                        delayLeft: max(0, itd), delayRight: max(0, -itd),
+                        shelfLeft: alpha(acosf(-cx)) * pinna,
+                        shelfRight: alpha(acosf(cx)) * pinna)
+    }
+
+    /// Para las reflexiones (sin filtro propio): energía media del estante, entre graves y agudos.
+    @inline(__always) static func broadband(_ a: Float) -> Float { sqrtf((1 + a * a) * 0.5) }
 }
 
 private struct VirtualSpeakerMix {
@@ -192,6 +236,9 @@ final class DSP {
     private let spatialPend: UnsafeMutablePointer<PreparedSpatialSource>
     private let spatialCur: UnsafeMutablePointer<PreparedSpatialSource>
     private let spatialState: UnsafeMutablePointer<Float>
+    /// Estado de los estantes de sombra: por fuente (x1, y1) × 2 oídos; los 8 últimos, parlantes estéreo.
+    private let shelfState: UnsafeMutablePointer<Float>
+    private var shelfTK: Float = 1, shelfInv: Float = 0.5, shelfA1: Float = 0
     private let spatialMix0: UnsafeMutablePointer<EarFeeds>
     private let spatialMix1: UnsafeMutablePointer<EarFeeds>
     private let spatialDelayLeft: UnsafeMutablePointer<Float>
@@ -283,6 +330,8 @@ final class DSP {
         spatialCur.initialize(repeating: PreparedSpatialSource(), count: DSP.maxSpatialSources)
         spatialState = .allocate(capacity: DSP.maxSpatialSources * 8)
         spatialState.initialize(repeating: 0, count: DSP.maxSpatialSources * 8)
+        shelfState = .allocate(capacity: DSP.maxSpatialSources * 4 + 8)
+        shelfState.initialize(repeating: 0, count: DSP.maxSpatialSources * 4 + 8)
         spatialMix0 = .allocate(capacity: DSP.maxSpatialSources)
         spatialMix0.initialize(repeating: EarFeeds(left: 0.707, right: 0.707, delayLeft: 0, delayRight: 0), count: DSP.maxSpatialSources)
         spatialMix1 = .allocate(capacity: DSP.maxSpatialSources)
@@ -487,11 +536,8 @@ final class DSP {
         func feeds(_ azimuth: Float, _ elevation: Float) -> EarFeeds {
             let local = SpatialMath.localAngles(azimuth: azimuth, elevation: elevation,
                                                 yaw: yaw, pitch: pitch, roll: roll)
-            let pan = sinf(local.azimuth)
-            return EarFeeds(left: sqrtf(max(0, (1 - pan) * 0.5)),
-                            right: sqrtf(max(0, (1 + pan) * 0.5)),
-                            delayLeft: max(0, pan) * maxITD,
-                            delayRight: max(0, -pan) * maxITD)
+            return HeadModel.feeds(azimuth: local.azimuth, elevation: local.elevation,
+                                   heightCue: 1, maxITD: maxITD)
         }
 
         let left = feeds(leftAzimuth * width, leftElevation)
@@ -500,10 +546,18 @@ final class DSP {
         let sumRight = max(0.001, left.right + right.right)
         return VirtualSpeakerMix(
             left: EarFeeds(left: left.left / sumLeft, right: left.right / sumRight,
-                           delayLeft: left.delayLeft, delayRight: left.delayRight),
+                           delayLeft: left.delayLeft, delayRight: left.delayRight,
+                           shelfLeft: left.shelfLeft, shelfRight: left.shelfRight),
             right: EarFeeds(left: right.left / sumLeft, right: right.right / sumRight,
-                            delayLeft: right.delayLeft, delayRight: right.delayRight)
+                            delayLeft: right.delayLeft, delayRight: right.delayRight,
+                            shelfLeft: right.shelfLeft, shelfRight: right.shelfRight)
         )
+    }
+
+    /// Las reflexiones no llevan filtro propio: la sombra se aplica como ganancia media.
+    @inline(__always) private static func folded(_ f: EarFeeds) -> EarFeeds {
+        EarFeeds(left: f.left * HeadModel.broadband(f.shelfLeft), right: f.right * HeadModel.broadband(f.shelfRight),
+                 delayLeft: f.delayLeft, delayRight: f.delayRight)
     }
 
     private func spatialSourceMix(_ source: PreparedSpatialSource,
@@ -512,12 +566,9 @@ final class DSP {
         let azimuth = max(-Float.pi, min(Float.pi, source.azimuth * width))
         let local = SpatialMath.localAngles(azimuth: azimuth, elevation: source.elevation,
                                             yaw: yaw, pitch: pitch, roll: roll)
-        let pan = sinf(local.azimuth)
         let heightCue: Float = source.isTreble ? 1 + 0.18 * sinf(local.elevation) : 1
-        return EarFeeds(left: sqrtf(max(0, (1 - pan) * 0.5)) * heightCue,
-                        right: sqrtf(max(0, (1 + pan) * 0.5)) * heightCue,
-                        delayLeft: max(0, pan) * maxITD,
-                        delayRight: max(0, -pan) * maxITD)
+        return HeadModel.feeds(azimuth: local.azimuth, elevation: local.elevation,
+                               heightCue: heightCue, maxITD: maxITD)
     }
 
     @inline(__always) private func readSpatialDelay(_ buffer: UnsafeMutablePointer<Float>,
@@ -531,6 +582,16 @@ final class DSP {
         if b < 0 { b += spatialDelaySize }
         let sample = buffer[base + a]
         return sample + (buffer[base + b] - sample) * fraction
+    }
+
+    /// Estante de primer orden H(s) = (1 + ατs)/(1 + τs), τ = a/(2c), por transformada bilineal.
+    @inline(__always) private func shelf(_ x: Float, _ alpha: Float, _ o: Int) -> Float {
+        let b0 = (1 + alpha * shelfTK) * shelfInv
+        let b1 = (1 - alpha * shelfTK) * shelfInv
+        let y = b0 * x + b1 * shelfState[o] - shelfA1 * shelfState[o + 1]
+        shelfState[o] = x
+        shelfState[o + 1] = y
+        return y
     }
 
     @inline(__always) private func runSpatialBiquad(_ input: Float, _ c: BQ,
@@ -643,6 +704,7 @@ final class DSP {
                 }
                 if pSpatialReset {
                     for i in 0..<(DSP.maxSpatialSources * 8) { spatialState[i] = 0 }
+                    for i in 0..<(DSP.maxSpatialSources * 4 + 8) { shelfState[i] = 0 }
                     for i in 0..<(DSP.maxSpatialSources * spatialDelaySize) {
                         spatialDelayLeft[i] = 0
                         spatialDelayRight[i] = 0
@@ -695,7 +757,10 @@ final class DSP {
         let sr = Float(sampleRate)
         let cfA = 1 - expf(-2 * Float.pi * 700 / sr)
         let cfDelay = max(1, Int(0.0003 * sr))
-        let maxITD = 0.00065 * sr
+        let maxITD = HeadModel.radius / 343 * (.pi / 2 + 1) * sr      // Woodworth a 90°: ~0.66 ms
+        shelfTK = HeadModel.radius / (2 * 343) * 2 * sr
+        shelfInv = 1 / (1 + shelfTK)
+        shelfA1 = (1 - shelfTK) * shelfInv
 
         // Los dos canales pasan a ser parlantes virtuales fijos en el espacio.
         let h0 = headCur
@@ -762,8 +827,8 @@ final class DSP {
                 tapAz[tap] = az1; tapEl[tap] = el1
                 let probe0 = PreparedSpatialSource(active: true, azimuth: az0, elevation: el0)
                 let probe1 = PreparedSpatialSource(active: true, azimuth: az1, elevation: el1)
-                roomMix0[tap] = spatialSourceMix(probe0, yaw: h0, pitch: p0, roll: r0, width: 1, maxITD: maxITD)
-                roomMix1[tap] = spatialSourceMix(probe1, yaw: h1, pitch: p1, roll: r1, width: 1, maxITD: maxITD)
+                roomMix0[tap] = Self.folded(spatialSourceMix(probe0, yaw: h0, pitch: p0, roll: r0, width: 1, maxITD: maxITD))
+                roomMix1[tap] = Self.folded(spatialSourceMix(probe1, yaw: h1, pitch: p1, roll: r1, width: 1, maxITD: maxITD))
             }
         }
         let invN = 1 / Float(n)
@@ -844,8 +909,11 @@ final class DSP {
                                                             write: write, delay: rightDelay)
                         spatialDelayWrite[sourceIndex] = (write + 1) % spatialDelaySize
                         let g = srcG0[sourceIndex] + (srcG1[sourceIndex] - srcG0[sourceIndex]) * t
-                        sceneL += delayedLeft * g * leftGain
-                        sceneR += delayedRight * g * rightGain
+                        let aL = startMix.shelfLeft + (targetMix.shelfLeft - startMix.shelfLeft) * t
+                        let aR = startMix.shelfRight + (targetMix.shelfRight - startMix.shelfRight) * t
+                        let so = sourceIndex * 4
+                        sceneL += shelf(delayedLeft, aL, so) * g * leftGain
+                        sceneR += shelf(delayedRight, aR, so + 2) * g * rightGain
                         roomScratch[sourceIndex] = band * g
                     }
                     if roomOn {
@@ -865,8 +933,13 @@ final class DSP {
                     let leftToRight = mix0.left.right + (mix1.left.right - mix0.left.right) * t
                     let rightToLeft = mix0.right.left + (mix1.right.left - mix0.right.left) * t
                     let rightToRight = mix0.right.right + (mix1.right.right - mix0.right.right) * t
-                    l = leftSpeaker * leftToLeft + rightSpeaker * rightToLeft
-                    r = leftSpeakerFar * leftToRight + rightSpeakerFar * rightToRight
+                    let vo = DSP.maxSpatialSources * 4
+                    let sLL = shelf(leftSpeaker, mix0.left.shelfLeft + (mix1.left.shelfLeft - mix0.left.shelfLeft) * t, vo)
+                    let sLR = shelf(leftSpeakerFar, mix0.left.shelfRight + (mix1.left.shelfRight - mix0.left.shelfRight) * t, vo + 2)
+                    let sRL = shelf(rightSpeaker, mix0.right.shelfLeft + (mix1.right.shelfLeft - mix0.right.shelfLeft) * t, vo + 4)
+                    let sRR = shelf(rightSpeakerFar, mix0.right.shelfRight + (mix1.right.shelfRight - mix0.right.shelfRight) * t, vo + 6)
+                    l = sLL * leftToLeft + sRL * rightToLeft
+                    r = sLR * leftToRight + sRR * rightToRight
                 }
             }
             w = (w + 1) & mask

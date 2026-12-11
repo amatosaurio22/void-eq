@@ -103,16 +103,34 @@ Para que el parlante quede **quieto en la sala**, se le aplica la rotación **in
 
 $$\vec v' = R_{\text{roll}}(-r)\,R_{\text{pitch}}(-p)\,R_{\text{yaw}}(-y)\,\vec v,\qquad \theta' = \mathrm{atan2}(v'_x, -v'_z),\qquad \phi' = \arcsin v'_y$$
 
-#### ILD + ITD (sin HRTF)
+#### Cabeza esférica: sombra de agudos + ITD (sin HRTF)
 
-En vez de convolucionar con HRTFs, se usan las dos pistas principales de localización horizontal:
+En vez de convolucionar con HRTFs se usa el modelo de **cabeza esférica de Brown y Duda** (1998), que reproduce lo que hace la cabeza real: los **graves** la rodean y llegan casi iguales a los dos oídos, y la cabeza solo hace sombra sobre los **agudos**.
 
-$$\text{pan} = \sin\theta',\qquad g_L = \sqrt{\tfrac{1-\text{pan}}{2}},\qquad g_R = \sqrt{\tfrac{1+\text{pan}}{2}}$$
-$$\tau_L = \max(0,\text{pan})\cdot 0.65\,\text{ms},\qquad \tau_R = \max(0,-\text{pan})\cdot 0.65\,\text{ms}$$
+Con $x = \sin\theta'\cos\phi'$ (cuánto viene de la derecha), el ángulo entre la fuente y cada oído es $\vartheta_R = \arccos x$ y $\vartheta_L = \arccos(-x)$. Cada oído pasa por un estante de primer orden:
 
-- La ley *equal-power* mantiene la potencia constante ($g_L^2+g_R^2 = 1$).
-- 0.65 ms es aproximadamente la diferencia de tiempo máxima entre los oídos de una cabeza humana.
-- Los agudos además reciben una pista de altura: $\times(1 + 0.18\sin\phi')$.
+$$H(s) = \frac{1 + \alpha(\vartheta)\,\tau s}{1 + \tau s},\qquad \tau = \frac{a}{2c},\qquad \alpha(\vartheta) = \Big(1+\tfrac{\alpha_{\min}}{2}\Big) + \Big(1-\tfrac{\alpha_{\min}}{2}\Big)\cos\!\Big(\frac{\vartheta}{\vartheta_{\min}}\,\pi\Big)$$
+
+con $a = 8.75$ cm, $\alpha_{\min} = 0.1$ y $\vartheta_{\min} = 150°$. En graves $H = 1$; en agudos $H = \alpha$: hasta −20 dB en el oído tapado. $\alpha$ se normaliza para que una fuente de frente quede plana, y el oído del lado de la fuente gana como mucho +6 dB. El estante se discretiza con la transformada bilineal.
+
+**Desde atrás**, la oreja tapa los agudos: con $b = \max(0, -\cos\theta'\cos\phi')$ (1 = justo atrás), $\alpha \times (1 - 0.5\,b)$ y el nivel $\times(1 - 0.16\,b)$.
+
+**ITD de Woodworth**, con $\varphi = \arcsin x$ el ángulo lateral:
+
+$$\Delta t = \frac{a}{c}\,(\varphi + \sin\varphi)\quad(\approx 0.66\ \text{ms a } 90°)$$
+
+Nivel de una fuente sola en cada oído (medido con `VOIDEQ_DSPTEST=1`):
+
+| ángulo | graves L / R (200 Hz) | agudos L / R (6 kHz) |
+|---|---|---|
+| 0° (frente) | −3.0 / −3.0 dB | −3.0 / −3.0 dB |
+| 90° (derecha) | −3.1 / −2.7 dB | −11.4 / +2.9 dB |
+| 170° | −4.6 / −4.6 dB | −12.5 / −8.2 dB |
+| 180° (atrás) | −4.6 / −4.6 dB | −10.1 / −10.1 dB |
+
+El modelo anterior era un paneo de volumen ($\sin\theta'$ con ley *equal-power*): daba lo mismo de frente que de espaldas, al girar un poco de espaldas subía el volumen de un oído en todas las frecuencias, y a 90° el otro oído quedaba en silencio.
+
+Las reflexiones de la sala no llevan filtro propio: la sombra se les aplica como ganancia media, $\sqrt{(1+\alpha^2)/2}$. Los agudos además reciben una pista de altura: $\times(1 + 0.18\sin\phi')$.
 
 Las demoras fraccionarias se leen con interpolación lineal entre dos muestras del buffer circular.
 
@@ -295,3 +313,5 @@ En modo captura la app no toca el audio, el head tracking ni las preferencias: r
 - R. Bristow-Johnson — *Audio EQ Cookbook*.
 - J.-M. Jot, A. Chaigne — *Digital delay networks for designing artificial reverberators*, AES 1991.
 - Lord Rayleigh — *Duplex theory* (ITD/ILD), 1907.
+- C. P. Brown, R. O. Duda — *A structural model for binaural sound synthesis*, IEEE Trans. Speech and Audio Processing, 1998.
+- R. S. Woodworth — *Experimental Psychology*, 1938 (ITD de una cabeza esférica).

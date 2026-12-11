@@ -93,15 +93,28 @@ export function roomGeometry(room, speakers) {
   return { W: maxX, L: maxZ, floorY: -1.1, ceilY: room.height - 1.1 };
 }
 
-/** Ganancias (ILD equal-power) y demoras (ITD) de cada oído para una dirección. */
+// Modelo de cabeza esférica (Brown y Duda, 1998) + pabellón de la oreja (igual que en la app de Mac):
+// cada oído es un estante de primer orden que deja pasar los graves y multiplica los agudos por
+// α(θ) = (1 + αmin/2) + (1 − αmin/2)·cos(θ/θmin·π), con θ el ángulo entre la fuente y ese oído.
+// ITD de Woodworth (a/c)(φ + sin φ). Desde atrás la oreja tapa agudos (hasta −6 dB) y baja ~1.5 dB.
+export const HEAD_RADIUS = 0.0875;
+const A_MIN = 0.1, TH_MIN = 150 * Math.PI / 180;
+const rawAlpha = th => (1 + A_MIN / 2) + (1 - A_MIN / 2) * Math.cos(th / TH_MIN * Math.PI);
+const FRONT_ALPHA = rawAlpha(Math.PI / 2);
+const alpha = th => Math.min(2, rawAlpha(th) / FRONT_ALPHA);
+const broadband = a => Math.sqrt((1 + a * a) * 0.5);
+
+/** Ganancias, demoras (ITD) y ganancia de agudos (al/ar) de cada oído para una dirección. */
 function feeds(az, el, treble, maxITD) {
-  const pan = Math.sin(az);
-  const h = treble ? 1 + 0.18 * Math.sin(el) : 1;
+  const x = Math.max(-1, Math.min(1, Math.sin(az) * Math.cos(el)));
+  const back = Math.max(0, -Math.cos(az) * Math.cos(el));
+  const pinna = 1 - 0.5 * back;
+  const level = Math.SQRT1_2 * (1 - 0.16 * back) * (treble ? 1 + 0.18 * Math.sin(el) : 1);
+  const lat = Math.asin(x), itd = (lat + Math.sin(lat)) / (Math.PI / 2 + 1) * maxITD;
   return {
-    gl: Math.sqrt(Math.max(0, (1 - pan) * 0.5)) * h,
-    gr: Math.sqrt(Math.max(0, (1 + pan) * 0.5)) * h,
-    dl: Math.max(0, pan) * maxITD,
-    dr: Math.max(0, -pan) * maxITD,
+    gl: level, gr: level,
+    dl: Math.max(0, itd), dr: Math.max(0, -itd),
+    al: alpha(Math.acos(-x)) * pinna, ar: alpha(Math.acos(x)) * pinna,
   };
 }
 
@@ -120,8 +133,9 @@ export class VoidDSP {
     // se desliza en ~50 ms hacia el objetivo nuevo, sin saltos (eso hacía chasquidos).
     this.src = Array.from({ length: S }, () => ({
       active: false, fresh: true, ch: 0, hp: null, lp: null, gain: 0,
-      gl: 0, gr: 0, dl: 0, dr: 0, x0: new Float64Array(5), x1: new Float64Array(5),
+      gl: 0, gr: 0, dl: 0, dr: 0, al: 1, ar: 1, x0: new Float64Array(7), x1: new Float64Array(7),
     }));
+    this.shelfSt = new Float64Array(S * 4 + 8);   // (x1, y1) por oído; los 8 últimos, parlantes estéreo
     this.srcState = new Float64Array(S * 8);
     this.srcBuf = new Float32Array(S * SRC_DELAY);
     this.srcW = 0;
@@ -161,14 +175,18 @@ export class VoidDSP {
     this.eq = P.gains.map((g, b) => eqCoeffs(b, P.eqOn ? g : 0, sr));
     this.cfA = 1 - Math.exp(-2 * Math.PI * 700 / sr);
     this.cfDelay = Math.max(1, Math.round(0.0003 * sr));
-    const maxITD = this.maxITD = 0.00065 * sr;
+    const maxITD = this.maxITD = HEAD_RADIUS / 343 * (Math.PI / 2 + 1) * sr;   // Woodworth a 90°
+    this.shTK = HEAD_RADIUS / (2 * 343) * 2 * sr;
+    this.shInv = 1 / (1 + this.shTK);
+    this.shA1 = (1 - this.shTK) * this.shInv;
 
     // Parlantes virtuales estéreo (modo sin escena): ±30° escalados por el ancho.
     const fl = feeds(-30 * Math.PI / 180 * P.width, 0, false, maxITD);
     const fr = feeds(30 * Math.PI / 180 * P.width, 0, false, maxITD);
     const sl = Math.max(0.001, fl.gl + fr.gl), sr2 = Math.max(0.001, fl.gr + fr.gr);
     this.vs = { ll: fl.gl / sl, lr: fl.gr / sr2, rl: fr.gl / sl, rr: fr.gr / sr2,
-                lDl: fl.dl, lDr: fl.dr, rDl: fr.dl, rDr: fr.dr };
+                lDl: fl.dl, lDr: fl.dr, rDl: fr.dl, rDr: fr.dr,
+                aLL: fl.al, aLR: fl.ar, aRL: fr.al, aRR: fr.ar };
 
     // Escena: crossover, ganancia por distancia y normalización de energía.
     const prepared = [];
@@ -189,7 +207,7 @@ export class VoidDSP {
       s.el = sp.el * Math.PI / 180;
       s.dist = dist;
       const f = feeds(s.az, s.el, sp.band === 'tweeter', maxITD);
-      s.gl = f.gl; s.gr = f.gr; s.dl = f.dl; s.dr = f.dr;
+      s.gl = f.gl; s.gr = f.gr; s.dl = f.dl; s.dr = f.dr; s.al = f.al; s.ar = f.ar;
       if (!wasActive) s.fresh = true;
       prepared.push(s);
     }
@@ -254,7 +272,7 @@ export class VoidDSP {
         const gain = mix * gs * direct / Math.max(direct, dist);
         const t = this.taps[i * TAPS + k];
         t.active = true; t.a = lpA(fc);
-        t.gl = gain * f.gl; t.gr = gain * f.gr;
+        t.gl = gain * f.gl * broadband(f.al); t.gr = gain * f.gr * broadband(f.ar);
         t.dl = delay + f.dl; t.dr = delay + f.dr;
       });
     });
@@ -342,8 +360,9 @@ export class VoidDSP {
             const gl = a0[0] + (a1[0] - a0[0]) * t, gr = a0[1] + (a1[1] - a0[1]) * t;
             const dl = a0[2] + (a1[2] - a0[2]) * t, dr = a0[3] + (a1[3] - a0[3]) * t;
             const g = a0[4] + (a1[4] - a0[4]) * t;
-            sL += this.readSrc(base, sw, dl) * g * gl;
-            sR += this.readSrc(base, sw, dr) * g * gr;
+            const al = a0[5] + (a1[5] - a0[5]) * t, ar = a0[6] + (a1[6] - a0[6]) * t;
+            sL += this.shelf(this.readSrc(base, sw, dl), al, si * 4) * g * gl;
+            sR += this.shelf(this.readSrc(base, sw, dr), ar, si * 4 + 2) * g * gr;
             this.roomScratch[si] = x * g;
           }
           this.srcW = (sw + 1) & (SRC_DELAY - 1);
@@ -353,8 +372,9 @@ export class VoidDSP {
           // Dos parlantes virtuales a ±30° con nivel y demora interaural.
           const lNear = readFrac(rgL, vs.lDl), lFar = readFrac(rgL, vs.lDr);
           const rNear = readFrac(rgR, vs.rDl), rFar = readFrac(rgR, vs.rDr);
-          l = lNear * vs.ll + rNear * vs.rl;
-          r = lFar * vs.lr + rFar * vs.rr;
+          const vo = MAX_SOURCES * 4;
+          l = this.shelf(lNear, vs.aLL, vo) * vs.ll + this.shelf(rNear, vs.aRL, vo + 4) * vs.rl;
+          r = this.shelf(lFar, vs.aLR, vo + 2) * vs.lr + this.shelf(rFar, vs.aRR, vo + 6) * vs.rr;
         }
       }
       this.w = (this.w + 1) & mask;
@@ -372,11 +392,15 @@ export class VoidDSP {
     for (const s of this.src) {
       if (!s.active) continue;
       const a0 = s.x0, a1 = s.x1;
-      if (s.fresh) { a1[0] = s.gl; a1[1] = s.gr; a1[2] = s.dl; a1[3] = s.dr; a1[4] = s.gain; s.fresh = false; }
+      if (s.fresh) {
+        a1[0] = s.gl; a1[1] = s.gr; a1[2] = s.dl; a1[3] = s.dr; a1[4] = s.gain; a1[5] = s.al; a1[6] = s.ar;
+        s.fresh = false;
+      }
       a0.set(a1);
       a1[0] += (s.gl - a1[0]) * k; a1[1] += (s.gr - a1[1]) * k;
       a1[2] += (s.dl - a1[2]) * k; a1[3] += (s.dr - a1[3]) * k;
       a1[4] += (s.gain - a1[4]) * k;
+      a1[5] += (s.al - a1[5]) * k; a1[6] += (s.ar - a1[6]) * k;
     }
     if (!this.roomOn) return;
     const Dc = this.fdnDc, Gc = this.fdnGc;
@@ -395,6 +419,14 @@ export class VoidDSP {
       a1[0] += (t.gl - a1[0]) * k; a1[1] += (t.gr - a1[1]) * k;
       a1[2] += (t.dl - a1[2]) * k; a1[3] += (t.dr - a1[3]) * k;
     }
+  }
+
+  /** Estante de sombra H(s) = (1 + ατs)/(1 + τs), τ = a/(2c), por transformada bilineal. */
+  shelf(x, a, o) {
+    const st = this.shelfSt;
+    const y = (1 + a * this.shTK) * this.shInv * x + (1 - a * this.shTK) * this.shInv * st[o] - this.shA1 * st[o + 1];
+    st[o] = x; st[o + 1] = y;
+    return y;
   }
 
   bq(x, c, o) {
