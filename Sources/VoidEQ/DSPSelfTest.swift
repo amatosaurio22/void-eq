@@ -51,6 +51,7 @@ enum DSPSelfTest {
             return worst
         }
         earLevels()
+        turnAround()
         for room in [false, true] {
             let still = measure(moving: false, room: room), move = measure(moving: true, room: room)
             print(String(format: "sala=%@  quieto=%.5f  moviendo=%.5f  (×%.1f)", room ? "sí" : "no",
@@ -95,5 +96,51 @@ enum DSPSelfTest {
                 print(String(format: "%5.0f°   %6.1f / %6.1f     %6.1f / %6.1f", az, lo.0, lo.1, hi.0, hi.1))
             }
         }
+    }
+
+    /// Gira la cabeza despacio de 170° a 190° (cruza ±180°, donde el ángulo pasa de +π a −π),
+    /// como llega del sensor, y mide el salto máximo entre muestras.
+    static func turnAround() {
+        let sr = 48000.0, block = 256
+        func run(turning: Bool) -> Float {
+            let dsp = DSP()
+            dsp.setSampleRate(sr)
+            var p = DSPParams()
+            p.crossfeed = 0
+            p.sceneEnabled = true
+            p.sources = [SpatialDSPSource(active: true, azimuth: -0.5, distanceMeters: 1.5),
+                         SpatialDSPSource(active: true, azimuth: 0.5, distanceMeters: 1.5)]
+            dsp.apply(p, reset: true)
+            let inBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+            let outBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+            var inList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
+                mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: inBuf))
+            var outList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
+                mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: outBuf))
+            var phase = 0.0, worst: Float = 0, lastBal: Float? = nil
+            let blocks = Int(2 * sr) / block
+            for b in 0..<blocks {
+                if b % 8 == 0 {                       // ~25 lecturas por segundo, como el sensor
+                    let deg = turning ? 170 + 20 * Double(b) / Double(blocks) : 170
+                    var rad = deg * .pi / 180
+                    if rad > .pi { rad -= 2 * .pi }   // el sensor entrega el ángulo envuelto
+                    dsp.setHead(Float(rad))
+                }
+                for i in 0..<block {
+                    let x = Float(sin(phase)) * 0.3; phase += 2 * .pi * 4000 / sr
+                    inBuf[i * 2] = x; inBuf[i * 2 + 1] = x
+                }
+                dsp.process(&inList, &outList)
+                // Balance L/R del bloque en dB: cuánto cambia de un bloque (5 ms) al siguiente.
+                var eL: Float = 1e-12, eR: Float = 1e-12
+                for i in 0..<block { eL += outBuf[i*2] * outBuf[i*2]; eR += outBuf[i*2+1] * outBuf[i*2+1] }
+                let bal = 10 * log10f(eL / eR)
+                if b > 60, let last = lastBal { worst = max(worst, abs(bal - last)) }
+                lastBal = bal
+            }
+            return worst
+        }
+        let still = run(turning: false), turn = run(turning: true)
+        print(String(format: "giro 170°→190° en 2 s: salto máximo de balance L/R entre bloques de 5 ms = %.2f dB (quieto %.2f dB)", turn, still))
     }
 }

@@ -335,9 +335,13 @@ final class AppModel: ObservableObject {
 
     private func pushHead(_ yaw: Double, pitch: Double, roll: Double) {
         guard s.spatialOn, s.headTracking else { engine.dsp.setHead(0, pitch: 0, roll: 0); return }
+        let a = Double(s.headAmount)
+        // Intensidad del giro sin salto en la espalda: θ·a cortaba en ±180° (a 60 %, +180° → +108°
+        // y −180° → −108°). θ − (1 − a)·sin θ se parece a θ·a cerca del frente y llega justo a ±180°.
+        func amount(_ t: Double) -> Double { a < 0.005 ? 0 : t - (1 - a) * sin(t) }
         let clamped = max(-Double.pi, min(Double.pi, yaw))
-        engine.dsp.setHead(Float(clamped) * s.headAmount,
-                           pitch: Float(max(-Double.pi / 2, min(Double.pi / 2, pitch))) * s.headAmount,
-                           roll: Float(max(-Double.pi, min(Double.pi, roll))) * s.headAmount)
+        engine.dsp.setHead(Float(amount(clamped)),
+                           pitch: Float(max(-Double.pi / 2, min(Double.pi / 2, pitch)) * a),
+                           roll: Float(amount(max(-Double.pi, min(Double.pi, roll)))))
     }
 }

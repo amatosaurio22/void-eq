@@ -776,13 +776,14 @@ final class DSP {
         let h0 = headCur
         // Giro de cabeza suavizado (~90 ms): el sensor manda ~25 muestras por segundo.
         let k = min(1, Float(n) / (0.09 * sr))
-        let h1 = h0 + (headTarget - h0) * k
+        // Por el camino corto: de +179° a −179° son 2°, no 358° (eso hacía un barrido en la espalda).
+        let h1 = remainderf(h0 + remainderf(headTarget - h0, 2 * .pi) * k, 2 * .pi)
         headCur = h1
         let p0 = pitchCur
         let p1 = p0 + (pitchTarget - p0) * k
         pitchCur = p1
         let r0 = rollCur
-        let r1 = r0 + (rollTarget - r0) * k
+        let r1 = remainderf(r0 + remainderf(rollTarget - r0, 2 * .pi) * k, 2 * .pi)
         rollCur = r1
         let speakerWidth = max(0, min(2, width))
         let mix0 = virtualSpeakerMix(yaw: h0, pitch: p0, roll: r0,

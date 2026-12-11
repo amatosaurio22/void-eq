@@ -15,11 +15,21 @@ struct HeadCalibration: Codable, Equatable {
 
     var isCalibrated: Bool { measured.count == 4 }
 
-    /// Convierte yaw/pitch crudos (relativos al centro) a la convención de VOID EQ:
+    /// Convierte yaw/pitch crudos (relativos al centro, en radianes) a la convención de VOID EQ:
     /// yaw + = izquierda, pitch + = arriba, con el factor de cada lado.
+    /// El factor del yaw vale hasta 90°; de ahí a 180° se acomoda para llegar justo a ±180°,
+    /// así girar por la espalda (+180° ↔ −180°) no salta aunque cada lado tenga otro factor.
     func apply(yaw: Double, pitch: Double) -> (yaw: Double, pitch: Double) {
         let y = yaw * yawSign, p = pitch * pitchSign
-        return (y * (y >= 0 ? yawLeft : yawRight), p * (p >= 0 ? pitchUp : pitchDown))
+        return (Self.taper(y, y >= 0 ? yawLeft : yawRight), p * (p >= 0 ? pitchUp : pitchDown))
+    }
+
+    static func taper(_ y: Double, _ factor: Double) -> Double {
+        let half = Double.pi / 2
+        let m = min(0.9 * .pi, half / factor)          // ángulo del sensor que equivale a 90°
+        let a = abs(y)
+        let out = a <= m ? a * factor : half + (min(a, .pi) - m) * half / (.pi - m)
+        return y < 0 ? -out : out
     }
 
     private enum CodingKeys: String, CodingKey { case yawSign, pitchSign, yawLeft, yawRight, pitchUp, pitchDown, measured }

@@ -119,7 +119,7 @@ con $a = 8.75$ cm, $\alpha_{\min} = 0.1$ y $\vartheta_{\min} = 150°$. En graves
 
 $$\Delta t = \frac{a}{c}\,(\varphi + \sin\varphi)\quad(\approx 0.66\ \text{ms a } 90°)$$
 
-**INTENSIDAD 3D** (0–200 %) escala el modelo: con $s$ la intensidad, los estantes y la atenuación de espalda se aplican en dB multiplicados por $k = 0.7\,s$ (o sea $\alpha^{k}$), y la ITD por $s$. Al 100 % los cambios de tono por ángulo quedan al 70 % del modelo físico, más suaves; al 200 %, al 140 %, para que se note más. En 0 % no hay efecto de cabeza. El giro de cabeza se suaviza con una constante de ~90 ms.
+**INTENSIDAD 3D** (0–200 %) escala el modelo: con $s$ la intensidad, los estantes y la atenuación de espalda se aplican en dB multiplicados por $k = 0.7\,s$ (o sea $\alpha^{k}$), y la ITD por $s$. Al 100 % los cambios de tono por ángulo quedan al 70 % del modelo físico, más suaves; al 200 %, al 140 %, para que se note más. En 0 % no hay efecto de cabeza. El giro de cabeza se suaviza con una constante de ~90 ms, siempre **por el camino corto** (de +179° a −179° son 2°, no 358°). Para que no haya salto al darse vuelta, nada escala el ángulo linealmente: **INTENSIDAD GIRO** $a$ usa $\theta - (1-a)\sin\theta$ (≈ $a\,\theta$ cerca del frente, exactamente ±180° atrás) y la **calibración** aplica su factor hasta 90° y de ahí se acomoda para llegar justo a ±180°. `VOIDEQ_DSPTEST=1` gira la cabeza de 170° a 190° y mide el salto de balance L/R entre bloques de 5 ms: 8.6 dB antes, 0.2 dB ahora.
 
 Nivel de una fuente sola en cada oído (medido con `VOIDEQ_DSPTEST=1`):
 
