@@ -125,6 +125,25 @@ El campo cercano y el filtro de aire se deslizan como la posición: moviendo un 
 
 ![Directividad de parlantes por tipo](docs/img/directivity.svg)
 
+### Escenas predeterminadas
+
+Cada escena trae sus parlantes, **su sala** (tamaño, techo, materiales, rebote) y **su decorado** en el mapa 3D (solo visual, no suena):
+
+| escena | sala | decorado |
+|---|---|---|
+| ESTÉREO 2.1 | living 4.5 × 5.5 m | sillón, TV, mesa ratona, biblioteca |
+| ESTUDIO | pieza chica 3.2 × 3.8 m, seca | escritorio con consola, monitor de PC, órgano de costado, rack, silla |
+| MINI CINE 5.1 | home theater 5 × 6 m | sillón y TV grande |
+| CINE | sala 14 × 20 m, techo 7 m, 7.1 a 6–8 m | pantalla, filas de butacas en pendiente, cabina de proyección |
+| ENVOLVENTE 7.1 | 6 × 7 m | sillón y TV |
+| CLUB | pista 10 × 12 m, piso duro | cabina de DJ, barra, truss de luces |
+| MINI ESCENARIO | bar en vivo 8 × 10 m, bóveda | tarima, batería, micrófono |
+| ESCENARIO | estadio cubierto 16 × 20 m, PA a 9 m, delays y público | escenario con truss, pantalla LED, mesa de sonido |
+
+![Estudio](docs/img/map-studio.png)
+![Cine](docs/img/map-cinema.png)
+![Escenario](docs/img/map-arena.png)
+
 ### Tamaño y rebote de la sala
 
 Los parlantes van de **0.5 a 10 m** (antes el tope era 3 m). El nivel sigue $1/d$ pero **relativo al parlante más cercano** (mínimo 1.2 m): alejar toda la escena no la vuelve inaudible; lo que cambia es la proporción entre parlantes y, con sala, la relación directo/rebote (lejos suena más a sala, como en la realidad). Como lejos los rebotes llegan casi al nivel del directo, se atenúan con $\sqrt{\min(1,\,2.5/d)}$ para que alejar la escena no la suba de volumen. Medido a 1 kHz con sala: ambos parlantes a 1.2 m −3.7/−4.6 dB, ambos a 8 m −1.1/−1.8 dB. Los mapas dibujan la distancia en escala logarítmica.

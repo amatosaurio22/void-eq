@@ -11,8 +11,7 @@ enum Snapshots {
         model.s.gains = [4, 3, 2, 0, -1, -1, 1, 3, 4, 4]
         model.s.preset = "ROCK"
         model.s.spatialOn = true
-        if let cine = SpatialScenePreset.all.first(where: { $0.name == "CINE 5.1" }) { model.applyScene(cine) }
-        model.s.room = RoomAcoustics()
+        if let cine = SpatialScenePreset.named("MINI CINE 5.1") { model.applyScene(cine) }
 
         write(ContentView(model: model, engine: model.engine, head: model.head)
                 .fixedSize(), to: url.appendingPathComponent("main.png"))
@@ -36,12 +35,11 @@ enum Snapshots {
         write(AdvancedOptionsPanel(model: model).frame(width: 340).padding(16).background(NT.bg),
               to: url.appendingPathComponent("advanced.png"))
         write(CalibrationPreview.screen(step: .left, live: 64, hold: 0.55), to: url.appendingPathComponent("calibration.png"))
-        for (name, preset) in [("map-stereo", "ESTÉREO 2.1"), ("map-71", "ENVOLVENTE 7.1"), ("map-stage", "ESCENARIO")] {
+        for (name, preset) in [("map-stereo", "ESTÉREO 2.1"), ("map-71", "ENVOLVENTE 7.1"), ("map-stage", "MINI ESCENARIO"),
+                               ("map-studio", "ESTUDIO"), ("map-cinema", "CINE"), ("map-arena", "ESCENARIO"), ("map-club", "CLUB")] {
             guard let p = SpatialScenePreset.all.first(where: { $0.name == preset }) else { continue }
-            var room = RoomAcoustics()
-            room.vaulted = name == "map-stage"
             write(SpatialMap3D(speakers: p.speakers, selected: nil, headYaw: 0.35, headPitch: 0, headRoll: 0,
-                               level: 0.4, enabled: true, room: room, onSelect: { _ in }, onMove: { _, _, _ in })
+                               level: 0.4, enabled: true, room: p.room, props: p.props, onSelect: { _ in }, onMove: { _, _, _ in })
                     .frame(width: 620, height: 460).background(NT.bg),
                   to: url.appendingPathComponent("\(name).png"))
         }

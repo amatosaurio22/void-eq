@@ -32,6 +32,7 @@ struct SpatialSceneEditorView: View {
                              level: model.outLevel,
                              enabled: model.s.spatialOn && model.s.speakerSceneEnabled,
                              room: model.s.room.enabled ? model.s.room : nil,
+                             props: SpatialScenePreset.named(model.s.decor)?.props ?? [],
                              onSelect: { selected = $0; mapFocused = true },
                              onMove: { id, az, dist in
                                  model.updateSpeaker(id) { $0.azimuth = az; $0.distanceMeters = dist }
@@ -270,7 +271,7 @@ struct SpatialSceneEditorView: View {
                           display: String(format: "%.1f M", r.length)) { v in
                     model.s.room.length = (v * 2).rounded() / 2
                 }
-                DotSlider(label: "ALTO DE TECHO", value: r.ceilingHeight, range: 2.2...4.5,
+                DotSlider(label: "ALTO DE TECHO", value: r.ceilingHeight, range: 2.2...8,
                           display: String(format: "%.1f M", r.ceilingHeight)) { v in
                     model.s.room.ceilingHeight = (v * 10).rounded() / 10
                 }

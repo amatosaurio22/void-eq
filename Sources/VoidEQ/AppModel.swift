@@ -30,12 +30,14 @@ struct Settings: Codable, Equatable {
     var hrtf = false
     var headphoneEQ = false
     var directivity = false
+    /// Escena de la que vienen los muebles del mapa (se mantiene al editar los parlantes).
+    var decor = SpatialScenePreset.stereo21.name
 
     private enum CodingKeys: String, CodingKey {
         case enabled, gains, eqOn, spatialOn, width, crossfeed, spatialStrength, headTracking, headAmount, preset, savedPresets, invertSony
         case leftSpeakerAzimuth, rightSpeakerAzimuth, leftSpeakerElevation, rightSpeakerElevation
         case speakerSceneEnabled, virtualSpeakers, scenePreset, room, headCalibration
-        case distanceCues, binauralTail, headPredict, hrtf, headphoneEQ, directivity
+        case distanceCues, binauralTail, headPredict, hrtf, headphoneEQ, directivity, decor
     }
 
     init() {}
@@ -70,7 +72,8 @@ struct Settings: Codable, Equatable {
         hrtf = try c.decodeIfPresent(Bool.self, forKey: .hrtf) ?? false
         headphoneEQ = try c.decodeIfPresent(Bool.self, forKey: .headphoneEQ) ?? false
         directivity = try c.decodeIfPresent(Bool.self, forKey: .directivity) ?? false
-        scenePreset = String((try c.decodeIfPresent(String.self, forKey: .scenePreset) ?? SpatialScenePreset.custom).prefix(24))
+        scenePreset = SpatialScenePreset.migrate(String((try c.decodeIfPresent(String.self, forKey: .scenePreset) ?? SpatialScenePreset.custom).prefix(24)))
+        decor = SpatialScenePreset.migrate(String((try c.decodeIfPresent(String.self, forKey: .decor) ?? scenePreset).prefix(24)))
         savedPresets = (try c.decodeIfPresent([SavedPreset].self, forKey: .savedPresets) ?? [])
             .filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .map { SavedPreset(id: $0.id, name: String($0.name.prefix(24)), gains: Self.normalizedGains($0.gains)) }
@@ -266,6 +269,10 @@ final class AppModel: ObservableObject {
     func applyScene(_ preset: SpatialScenePreset) {
         s.virtualSpeakers = preset.speakers
         s.scenePreset = preset.name
+        s.decor = preset.name
+        var room = preset.room
+        room.enabled = s.room.enabled
+        s.room = room
         s.speakerSceneEnabled = true
     }
 

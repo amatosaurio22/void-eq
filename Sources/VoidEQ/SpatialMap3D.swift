@@ -12,6 +12,7 @@ struct SpatialMap3D: View {
     let level: Float
     let enabled: Bool
     var room: RoomAcoustics? = nil
+    var props: [SceneProp] = []
     var onSelect: (UUID?) -> Void = { _ in }
     var onMove: (UUID, _ azimuthDeg: Float, _ distance: Float) -> Void = { _, _, _ in }
 
@@ -156,6 +157,7 @@ struct SpatialMap3D: View {
             drawOpenFloor(add: add)
         }
 
+        drawProps(add: add)
         // Parlantes: gabinete de puntos, cono hacia el oyente, sombra y rayo.
         drawSpeakers(add: add, lvl: lvl, time: time)
         if let room, showBounces { drawBounces(room, add: add, time: time) }
@@ -257,7 +259,7 @@ struct SpatialMap3D: View {
             }
         }
         // Muebles: sillón detrás del oyente y biblioteca contra la pared derecha.
-        if room.furnished {
+        if room.furnished && props.isEmpty {
             func box(_ a: V3, _ b: V3) {
                 let xs = [a.x, b.x], ys = [a.y, b.y], zs = [a.z, b.z]
                 for yy in ys { for zz in zs { line(V3(a.x, yy, zz), V3(b.x, yy, zz), 0.08, Color(white: 0.55)) } }
@@ -272,6 +274,78 @@ struct SpatialMap3D: View {
         // Eje frontal
         var f = 0.3
         while f <= L - 0.1 { add(V3(0, fy, -f), 0.016, NT.red.opacity(0.55), 0.6); f += 0.1 }
+    }
+
+    /// Decorado de la escena (consola, monitor, órgano, butacas, escenario…). No suena.
+    private func drawProps(add: Adder) {
+        let ink = Color(white: 0.62), dim = Color(white: 0.4)
+        func v(_ p: SIMD3<Double>) -> V3 { V3(p.x, p.y, p.z) }
+        func line(_ a: V3, _ b: V3, _ step: Double, _ c: Color, _ size: Double) {
+            let n = max(1, Int((b - a).length / step))
+            for i in 0...n { add(a + (b - a) * (Double(i) / Double(n)), size, c, 0.5) }
+        }
+        // Paso de puntos según el tamaño: los objetos grandes (escenario, butacas) no se llenan de puntos.
+        func step(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double {
+            max(0.05, min(0.2, max(abs(b.x - a.x), abs(b.z - a.z)) / 40))
+        }
+        for prop in props {
+            switch prop {
+            case .box(let a, let b):
+                let st = step(a, b)
+                for yy in [a.y, b.y] { for zz in [a.z, b.z] { line(V3(a.x, yy, zz), V3(b.x, yy, zz), st, ink, 0.011) } }
+                for xx in [a.x, b.x] { for zz in [a.z, b.z] { line(V3(xx, a.y, zz), V3(xx, b.y, zz), st, ink, 0.011) } }
+                for xx in [a.x, b.x] { for yy in [a.y, b.y] { line(V3(xx, yy, a.z), V3(xx, yy, b.z), st, ink, 0.011) } }
+            case .panel(let a, let b):
+                // Superficie llena con un leve brillo; el borde más marcado.
+                let st = max(0.06, step(a, b) * 1.4)
+                let flatY = abs(b.y - a.y) < 1e-6
+                let u = flatY ? V3(b.x - a.x, 0, 0) : (abs(b.x - a.x) > abs(b.z - a.z) ? V3(b.x - a.x, 0, 0) : V3(0, 0, b.z - a.z))
+                let w = flatY ? V3(0, 0, b.z - a.z) : V3(0, b.y - a.y, 0)
+                let nu = max(2, Int(u.length / st)), nw = max(2, Int(w.length / st))
+                for i in 0...nu {
+                    for j in 0...nw {
+                        let edge = i == 0 || j == 0 || i == nu || j == nw
+                        let p = v(a) + u * (Double(i) / Double(nu)) + w * (Double(j) / Double(nw))
+                        add(p, edge ? 0.013 : 0.011, edge ? .white.opacity(0.85) : Color(white: 0.75).opacity(0.35 + 0.15 * sin(Double(i + j))), 0.5)
+                    }
+                }
+            case .keys(let a, let b):
+                // Teclas blancas a lo largo del lado mayor, negras en el patrón 2-3.
+                let alongZ = abs(b.z - a.z) > abs(b.x - a.x)
+                let len = alongZ ? b.z - a.z : b.x - a.x
+                let n = max(7, Int(abs(len) / 0.023))
+                let black: Set<Int> = [0, 1, 3, 4, 5]
+                for k in 0...n {
+                    let t = Double(k) / Double(n)
+                    let p0 = alongZ ? V3(a.x, b.y, a.z + len * t) : V3(a.x + len * t, b.y, a.z)
+                    let p1 = alongZ ? V3(b.x, b.y, a.z + len * t) : V3(a.x + len * t, b.y, b.z)
+                    line(p0, p1, 0.03, .white.opacity(0.8), 0.008)
+                    if k < n && black.contains(k % 7) {
+                        let m = p0 + (p1 - p0) * 0.6
+                        let q = alongZ ? V3(0, 0, len / Double(n) * 0.5) : V3(len / Double(n) * 0.5, 0, 0)
+                        add(m + q + V3(0, 0.012, 0), 0.012, Color(white: 0.15), 0.6)
+                    }
+                }
+            case .faders(let a, let b):
+                // Grilla de perillas y una fila de faders rojos.
+                let flatY = abs(b.y - a.y) < 0.1
+                let cols = max(3, Int(max(abs(b.x - a.x), flatY ? 0 : abs(b.z - a.z)) / 0.06))
+                let rows = 4
+                for c in 0...cols {
+                    let t = Double(c) / Double(cols)
+                    for r in 0...rows {
+                        let s = Double(r) / Double(rows)
+                        let p: V3 = flatY
+                            ? V3(a.x + (b.x - a.x) * t, b.y + 0.004, a.z + (b.z - a.z) * s)
+                            : V3(a.x, a.y + (b.y - a.y) * s, a.z + (b.z - a.z) * t)
+                        let fader = r == rows
+                        add(p, fader ? 0.012 : 0.009, fader ? NT.red.opacity(0.85) : dim, 0.5)
+                    }
+                }
+            case .line(let a, let b):
+                line(v(a), v(b), 0.06, ink, 0.012)
+            }
+        }
     }
 
     private func drawOpenFloor(add: Adder) {
