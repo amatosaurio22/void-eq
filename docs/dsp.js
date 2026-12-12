@@ -197,19 +197,22 @@ export class VoidDSP {
 
     // Escena: crossover, ganancia por distancia y normalización de energía.
     const prepared = [];
+    // 1/d relativo al parlante más cercano (mínimo 1.2 m), como en la app de Mac.
+    const near = P.speakers.slice(0, MAX_SOURCES).filter(sp => sp && !sp.muted).map(sp => Math.max(0.5, Math.min(10, sp.dist)));
+    const refDist = Math.max(1.2, near.length ? Math.min(...near) : 1.2);
     for (let i = 0; i < MAX_SOURCES; i++) {
       const sp = P.speakers[i];
       const s = this.src[i];
       if (!sp || sp.muted) { s.active = false; prepared.push(null); continue; }
       const [lo, hi] = BAND_RANGES[sp.band] ?? BAND_RANGES.full;
-      const dist = Math.max(0.5, Math.min(3, sp.dist));
+      const dist = Math.max(0.5, Math.min(10, sp.dist));
       const wasActive = s.active;
       s.active = true;
       s.ch = sp.channel === 'L' ? 1 : sp.channel === 'R' ? 2 : 0;
       s.lo = lo; s.hi = hi;
       s.hp = lo > 20.5 ? xover(lo, sr, true) : null;
       s.lp = hi < sr * 0.44 ? xover(hi, sr, false) : null;
-      s.gain = Math.min(4, Math.pow(10, sp.gainDB / 20)) * Math.min(1, 1.2 / dist);
+      s.gain = Math.min(4, Math.pow(10, sp.gainDB / 20)) * Math.min(1, refDist / dist);
       s.az = Math.max(-Math.PI, Math.min(Math.PI, sp.az * Math.PI / 180 * P.width));
       s.el = sp.el * Math.PI / 180;
       s.dist = dist;

@@ -94,7 +94,8 @@ struct SpatialMap3D: View {
             let elevation = Double(sp.elevation) * .pi / 180
             let distance = horizontal / max(0.2, cos(elevation))
             let azimuth = atan2(p.x, -p.z) * 180 / .pi
-            onMove(id, Float((azimuth / 5).rounded() * 5), Float(max(0.5, min(3, distance))))
+            onMove(id, Float((azimuth / 5).rounded() * 5),
+                   Float(max(Double(VirtualSpeaker.minDistance), min(Double(VirtualSpeaker.maxDistance), distance))))
         case nil:
             break
         }

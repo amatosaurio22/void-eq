@@ -89,7 +89,7 @@ struct Settings: Codable, Equatable {
             safe.name = String(safe.name.prefix(24))
             safe.azimuth = clamp(safe.azimuth, to: -180...180, fallback: 0)
             safe.elevation = clamp(safe.elevation, to: -60...60, fallback: 0)
-            safe.distanceMeters = clamp(safe.distanceMeters, to: 0.5...3, fallback: 1.2)
+            safe.distanceMeters = clamp(safe.distanceMeters, to: VirtualSpeaker.distanceRange, fallback: 1.2)
             safe.gainDB = clamp(safe.gainDB, to: -24...12, fallback: 0)
             return safe
         }
@@ -276,7 +276,7 @@ final class AppModel: ObservableObject {
         change(&copy)
         copy.azimuth = max(-180, min(180, copy.azimuth))
         copy.elevation = max(-60, min(60, copy.elevation))
-        copy.distanceMeters = max(0.5, min(3, copy.distanceMeters))
+        copy.distanceMeters = max(VirtualSpeaker.minDistance, min(VirtualSpeaker.maxDistance, copy.distanceMeters))
         copy.gainDB = max(-24, min(12, copy.gainDB))
         guard copy != s.virtualSpeakers[i] else { return }
         var next = s

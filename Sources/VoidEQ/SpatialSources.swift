@@ -131,6 +131,16 @@ struct VirtualSpeaker: Codable, Equatable, Identifiable {
     }
 
     static var defaults: [VirtualSpeaker] { SpatialScenePreset.stereo21.speakers }
+
+    static let minDistance: Float = 0.5
+    static let maxDistance: Float = 10
+    static let distanceRange: ClosedRange<Float> = minDistance...maxDistance
+
+    /// Distancia → 0…1 en escala logarítmica, para dibujar de 0.5 a 10 m sin aplastar lo cercano.
+    static func radialFraction(_ d: Double) -> Double {
+        let lo = Double(minDistance), hi = Double(maxDistance)
+        return log(max(lo, min(hi, d)) / lo) / log(hi / lo)
+    }
 }
 
 /// Escenas predeterminadas del mapa 3D.

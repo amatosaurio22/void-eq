@@ -162,6 +162,7 @@ final class DSP {
     static let labels = ["31", "62", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"]
     static let q: Double = 1.41
     static let maxSpatialSources = 8
+    static let maxDistance: Float = 10
 
     // MARK: Diseño de filtros (RBJ cookbook)
 
@@ -526,11 +527,16 @@ final class DSP {
             tmp.append(DSP.coeffs(band: b, gain: gain, sr: sampleRate))
         }
         var sourceTmp = Array(repeating: PreparedSpatialSource(), count: DSP.maxSpatialSources)
+        // Nivel por distancia (1/d) relativo al parlante más cercano (mínimo 1.2 m): alejar toda la
+        // escena no la vuelve inaudible; lo que cambia es la proporción entre parlantes y con la sala.
+        let refDistance = max(1.2, p.sources.prefix(DSP.maxSpatialSources)
+            .filter { $0.active && $0.distanceMeters.isFinite }
+            .map { max(0.5, min(DSP.maxDistance, $0.distanceMeters)) }.min() ?? 1.2)
         for i in 0..<min(p.sources.count, DSP.maxSpatialSources) {
             let source = p.sources[i]
-            let d: Float = source.distanceMeters.isFinite ? max(0.5, min(3, source.distanceMeters)) : 1.2
-            // Aire: más lejos, menos agudos (exagerado respecto del aire real, como en los juegos).
-            let airFc = 24000 / d
+            let d: Float = source.distanceMeters.isFinite ? max(0.5, min(DSP.maxDistance, source.distanceMeters)) : 1.2
+            // Aire: más lejos, menos agudos (exagerado hasta 3 m, más suave después).
+            let airFc = d <= 3 ? 24000 / d : 8000 * sqrtf(3 / d)
             let airA: Float = !p.distanceCues || airFc >= Float(sampleRate) * 0.4
                 ? 1 : 1 - expf(-2 * .pi * airFc / Float(sampleRate))
             let low = max(20, min(source.lowCutHz, Float(sampleRate * 0.45)))
@@ -542,10 +548,10 @@ final class DSP {
                 lowPass: Self.crossoverCoeffs(frequency: high, sampleRate: sampleRate, highPass: false),
                 highPass: Self.crossoverCoeffs(frequency: low, sampleRate: sampleRate, highPass: true),
                 gain: (source.gain.isFinite ? max(0, min(4, source.gain)) : 1)
-                    * min(p.distanceCues ? 1.6 : 1, 1.2 / d),
+                    * (d >= refDistance ? refDistance / d : (p.distanceCues ? min(1.6, 1.2 / d) : 1)),
                 azimuth: source.azimuth.isFinite ? max(-Float.pi, min(Float.pi, source.azimuth)) : 0,
                 elevation: source.elevation.isFinite ? max(-Float.pi / 3, min(Float.pi / 3, source.elevation)) : 0,
-                distanceMeters: source.distanceMeters.isFinite ? max(0.5, min(3, source.distanceMeters)) : 1.2,
+                distanceMeters: d,
                 isTreble: source.isTreble,
                 channel: max(0, min(2, source.channel)),
                 airA: airA,
@@ -655,6 +661,10 @@ final class DSP {
             sz = max(-L + 0.05, min(L - 0.05, sz))
             sy = max(floorY + 0.05, min(ceilY - 0.05, sy))
             let direct = max(0.3, sqrtf(sx * sx + sy * sy + sz * sz))
+            // Lejos, los rebotes llegan casi con el mismo nivel que el directo (más sala, como en la
+            // realidad), pero el directo se normaliza al parlante más cercano: sin esto la escena
+            // subía ~4 dB al alejarla. Se compensa a medias para conservar la sensación de distancia.
+            let farComp = sqrtf(min(1, 2.5 / direct))
 
             // (imagen, ganancia de la superficie, corte de absorción, demora extra en s, desvío de azimut)
             let ceilingPlane = room.vaulted ? ceilY + 0.6 : ceilY
@@ -698,7 +708,7 @@ final class DSP {
                 }
                 taps[i * roomTapsPerSource + k] = RoomTap(
                     active: true, delay: delay,
-                    gain: mix * surfaceGain * direct / max(direct, dist) * dirGain,
+                    gain: mix * surfaceGain * direct / max(direct, dist) * dirGain * farComp,
                     lpA: lpA(fc),
                     azimuth: atan2f(im.x, -im.z) + im.dAz,
                     elevation: asinf(max(-1, min(1, im.y / max(0.001, dist)))))

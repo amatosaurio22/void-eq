@@ -127,6 +127,8 @@ El campo cercano y el filtro de aire se deslizan como la posición: moviendo un 
 
 ### Tamaño y rebote de la sala
 
+Los parlantes van de **0.5 a 10 m** (antes el tope era 3 m). El nivel sigue $1/d$ pero **relativo al parlante más cercano** (mínimo 1.2 m): alejar toda la escena no la vuelve inaudible; lo que cambia es la proporción entre parlantes y, con sala, la relación directo/rebote (lejos suena más a sala, como en la realidad). Como lejos los rebotes llegan casi al nivel del directo, se atenúan con $\sqrt{\min(1,\,2.5/d)}$ para que alejar la escena no la suba de volumen. Medido a 1 kHz con sala: ambos parlantes a 1.2 m −3.7/−4.6 dB, ambos a 8 m −1.1/−1.8 dB. Los mapas dibujan la distancia en escala logarítmica.
+
 **ANCHO** y **LARGO** fijan las paredes (la sala solo crece si un parlante quedaría afuera, y el editor lo avisa). **REBOTE** escala cuánto devuelve cada superficie (0.3× a 1.7×, tope 0.95), qué tan brillante vuelve (corte de absorción 0.6× a 1.4×) y el RT60 de la cola (0.4× a 1.6×, hasta 2.5 s). Las líneas de la cola y los rebotes se deslizan al cambiar el tamaño, así que se puede mover en vivo.
 
 | sala | rebote | RT60 medido (T20 de la cola) |

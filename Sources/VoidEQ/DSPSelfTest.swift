@@ -58,6 +58,7 @@ enum DSPSelfTest {
         loudness()
         directivityCheck()
         roomSizes()
+        farSpeakers()
         if ProcessInfo.processInfo.environment["VOIDEQ_CSV"] != nil { curves() }
         for (room, opts) in [(false, false), (true, false), (false, true), (true, true)] {
             let still = measure(moving: false, room: room, opts: opts), move = measure(moving: true, room: room, opts: opts)
@@ -399,6 +400,22 @@ enum DSPSelfTest {
             let rt = Double(b25 - b5) * Double(block) / sr * 3
             let roomDB = 10 * log10f(env[380..<400].reduce(0, +) / 20)
             print(String(format: "sala %2.0f×%2.0f m, rebote %3.0f%%: RT60 ≈ %.2f s · nivel total %.1f dB", w, l, r * 100, rt, roomDB))
+        }
+    }
+
+    /// Parlantes lejos: toda la escena a 8 m no se vuelve inaudible; uno solo lejos baja como 1/d.
+    static func farSpeakers() {
+        func two(_ a: Float, _ b: Float, room: Bool) -> (Float, Float) {
+            var q = DSPParams(); q.sceneEnabled = true; q.crossfeed = 0; q.room.enabled = room
+            q.room.halfWidth = 8; q.room.halfLength = 10
+            q.sources = [SpatialDSPSource(active: true, azimuth: -0.5, distanceMeters: a, channel: 1),
+                         SpatialDSPSource(active: true, azimuth: 0.5, distanceMeters: b, channel: 2)]
+            return measure(q, freq: 1000)
+        }
+        for room in [false, true] {
+            let near = two(1.2, 1.2, room: room), far = two(8, 8, room: room), mixed = two(1.2, 8, room: room)
+            print(String(format: "sala %@ · L/R 1 kHz (dB): ambos 1.2 m %.1f/%.1f · ambos 8 m %.1f/%.1f · 1.2 y 8 m %.1f/%.1f",
+                         room ? "sí" : "no", near.0, near.1, far.0, far.1, mixed.0, mixed.1))
         }
     }
 }

@@ -235,7 +235,7 @@ function scenePreview(canvas, speakers, on) {
   }
   g.fillStyle = '#D71921'; g.beginPath(); g.arc(cx, cy, 2.5, 0, 7); g.fill();
   for (const sp of speakers) {
-    const a = sp.az * Math.PI / 180, r = sp.dist / 3 * sc * 2.2, d = sp.band === 'sub' ? 2.5 : 1.75;
+    const a = sp.az * Math.PI / 180, r = (0.25 + 0.75 * Math.log(Math.max(0.5, Math.min(10, sp.dist)) / 0.5) / Math.log(20)) * sc * 2.2, d = sp.band === 'sub' ? 2.5 : 1.75;
     g.fillStyle = `rgb(${ink})`; g.beginPath(); g.arc(cx + Math.sin(a) * r, cy - Math.cos(a) * r * 0.75, d, 0, 7); g.fill();
   }
 }
@@ -276,7 +276,7 @@ function updateSpeaker(id, fn, { rebuild = false } = {}) {
   if (!sp) return;
   fn(sp);
   sp.az = Math.max(-180, Math.min(180, sp.az)); sp.el = Math.max(-60, Math.min(60, sp.el));
-  sp.dist = Math.max(0.5, Math.min(3, sp.dist)); sp.gainDB = Math.max(-24, Math.min(12, sp.gainDB));
+  sp.dist = Math.max(0.5, Math.min(10, sp.dist)); sp.gainDB = Math.max(-24, Math.min(12, sp.gainDB));
   if (st.scene !== CUSTOM) rebuild = true;   // redibuja las miniaturas de escenas una vez
   markCustom();
   commit({ rebuild });
@@ -302,7 +302,7 @@ function renderInspector() {
     <div class="label">BANDA</div>
     <div class="pills">${Object.keys(SHORT).map(b => `<button class="pill${sp.band === b ? ' on' : ''}" data-band="${b}" title="${BAND_NAMES[b]}">${SHORT[b]}</button>`).join('')}</div>
     ${slider('AZIMUT', 'az', -180, 180, 5)}${slider('ALTURA', 'el', -60, 60, 5)}
-    ${slider('DISTANCIA', 'dist', 0.5, 3, 0.1)}${slider('GANANCIA', 'gainDB', -24, 12, 1)}
+    ${slider('DISTANCIA', 'dist', 0.5, 10, 0.1)}${slider('GANANCIA', 'gainDB', -24, 12, 1)}
     <div class="inline"><span class="label">SILENCIAR</span><label class="toggle"><input type="checkbox" data-mute><span></span></label></div>
     <button class="pill" data-del>ELIMINAR PARLANTE</button>`;
   box.querySelector('.name-in').oninput = e => updateSpeaker(sp.id, s => { s.name = e.target.value.slice(0, 24) || '—'; });

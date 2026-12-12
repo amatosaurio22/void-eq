@@ -448,7 +448,7 @@ struct SpatialStage: View {
                 : [(Double(leftAzimuth), Double(leftElevation), 1.2, NT.red, false),
                    (Double(rightAzimuth), Double(rightElevation), 1.2, NT.red, false)]
             for (azimuth, elevation, distance, nodeColor, muted) in nodes {
-                let radialScale = 0.55 + min(3, max(0.5, distance)) / 3 * 0.45
+                let radialScale = 0.55 + VirtualSpeaker.radialFraction(distance) * 0.45
                 let p = pt(azimuth * Double(width) + yawDeg,
                            (R - 16 - CGFloat(elevation / 60) * 13) * CGFloat(radialScale))
                 let col = !enabled || muted ? NT.dim : nodeColor

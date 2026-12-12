@@ -117,8 +117,8 @@ struct SpatialSceneEditorView: View {
             case .upArrow: z -= step
             default: z += step
             }
-            // Ni encima de la cabeza ni fuera del rango del motor (0,5–3 m).
-            let nh = max(0.5 * cos(el), min(3 * cos(el), hypot(x, z)))
+            // Ni encima de la cabeza ni fuera del rango del motor (0,5–10 m).
+            let nh = max(VirtualSpeaker.minDistance * cos(el), min(VirtualSpeaker.maxDistance * cos(el), hypot(x, z)))
             sp.azimuth = atan2(x, -z) * 180 / .pi
             sp.distanceMeters = nh / max(0.2, cos(el))
         }
@@ -222,9 +222,9 @@ struct SpatialSceneEditorView: View {
             DotSlider(label: "ALTURA", value: sp.elevation, range: -60...60, display: "\(Int(sp.elevation))°") { v in
                 model.updateSpeaker(id) { $0.elevation = (v / 5).rounded() * 5 }
             }
-            DotSlider(label: "DISTANCIA", value: sp.distanceMeters, range: 0.5...3,
+            DotSlider(label: "DISTANCIA", value: sp.distanceMeters, range: VirtualSpeaker.distanceRange,
                       display: String(format: "%.1f M", sp.distanceMeters)) { v in
-                model.updateSpeaker(id) { $0.distanceMeters = (v * 10).rounded() / 10 }
+                model.updateSpeaker(id) { $0.distanceMeters = v < 3 ? (v * 10).rounded() / 10 : (v * 4).rounded() / 4 }
             }
             DotSlider(label: "ORIENTACIÓN", value: sp.aim, range: -90...90,
                       display: sp.aim == 0 ? "TE APUNTA" : String(format: "%+.0f°", sp.aim),
@@ -356,7 +356,7 @@ private struct ScenePreviewDots: View {
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2.5, y: c.y - 2.5, width: 5, height: 5)), with: .color(NT.red))
             for sp in speakers {
                 let a = Double(sp.azimuth) * .pi / 180
-                let r = CGFloat(Double(sp.distanceMeters) / 3) * scale * 2.2
+                let r = CGFloat(0.25 + 0.75 * VirtualSpeaker.radialFraction(Double(sp.distanceMeters))) * scale * 2.2
                 let p = CGPoint(x: c.x + CGFloat(sin(a)) * r, y: c.y - CGFloat(cos(a)) * r * 0.75)
                 let d: CGFloat = sp.band == .subwoofer ? 5 : 3.5
                 ctx.fill(Path(ellipseIn: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)),
