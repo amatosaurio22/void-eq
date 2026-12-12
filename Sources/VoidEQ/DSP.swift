@@ -142,6 +142,7 @@ struct RoomDSPParams: Equatable {
     var carpet = true
     var furnished = true
     var mixDB: Float = -14
+    var reflectivity: Float = 0.5   // 0 = muerta, 0.5 = normal, 1 = muy viva
 }
 
 private struct RoomTap {
@@ -657,6 +658,9 @@ final class DSP {
 
             // (imagen, ganancia de la superficie, corte de absorción, demora extra en s, desvío de azimut)
             let ceilingPlane = room.vaulted ? ceilY + 0.6 : ceilY
+            // REBOTE: escala cuánto devuelve cada superficie (0.3× … 1.7×) y qué tan brillante es.
+            let refl = max(0, min(1, room.reflectivity))
+            let rg: Float = 0.3 + 1.4 * refl, rf: Float = 0.6 + 0.8 * refl
             let wallGain: Float = 0.62, wallFc: Float = 9000
             let sideGain = room.furnished ? wallGain * 0.63 : wallGain       // −4 dB con muebles
             let sideFc: Float = room.furnished ? 3500 : wallFc
@@ -682,9 +686,10 @@ final class DSP {
             for (k, im) in images.enumerated() where k < roomTapsPerSource {
                 let dist = sqrtf(im.x * im.x + im.y * im.y + im.z * im.z)
                 let delay = min(maxDelay, max(1, ((dist - direct) / c + im.extra) * sr))
+                let surfaceGain = min(0.95, im.g * rg)
                 // Directividad: el rebote sale del parlante en otra dirección que el directo
                 // (en el espacio imagen: eje espejado contra la recta imagen → oyente).
-                var dirGain: Float = 1, fc = im.fc
+                var dirGain: Float = 1, fc = min(sr * 0.45, im.fc * rf)
                 if src.beam > 0 {
                     let toListener = -SIMD3(im.x, im.y, im.z) / max(0.001, dist)
                     let a = directivity(cosTheta: simd_dot(axis * mirror[k], toListener), beam: src.beam)
@@ -693,7 +698,7 @@ final class DSP {
                 }
                 taps[i * roomTapsPerSource + k] = RoomTap(
                     active: true, delay: delay,
-                    gain: mix * im.g * direct / max(direct, dist) * dirGain,
+                    gain: mix * surfaceGain * direct / max(direct, dist) * dirGain,
                     lpA: lpA(fc),
                     azimuth: atan2f(im.x, -im.z) + im.dAz,
                     elevation: asinf(max(-1, min(1, im.y / max(0.001, dist)))))
@@ -707,12 +712,14 @@ final class DSP {
         if room.carpet { rt60 -= 0.08 }
         if room.furnished { rt60 -= 0.14 }
         rt60 += (area / 30 - 1) * 0.1
-        rt60 = max(0.18, min(1.0, rt60))
+        rt60 *= 0.4 + 1.2 * max(0, min(1, room.reflectivity))    // REBOTE: 0.4× … 1.6×
+        rt60 = max(0.15, min(2.5, rt60))
         let scale = sqrtf(max(0.6, area / 30))
         let baseMs: [Float] = [29.7, 37.1, 41.1, 43.7]
         let delays = baseMs.map { min(Float(fdnSize - 8), max(64, $0 * scale * sr / 1000)) }
         let g = SIMD4<Float>(delays.map { powf(10, -3 * $0 / (rt60 * sr)) })
         let damp: Float = (room.furnished ? 3500 : 6000) * (room.carpet ? 0.8 : 1)
+            * (0.6 + 0.8 * max(0, min(1, room.reflectivity)))
         return (taps, (Int(delays[0]), Int(delays[1]), Int(delays[2]), Int(delays[3])), g, lpA(damp), mix * 0.35)
     }
 

@@ -7,7 +7,7 @@ App de macOS (14.4+) que ecualiza y espacializa **todo el audio del sistema** pa
 - **EQ de 10 bandas** con preamp automático para no saturar.
 - **Espacial**: crossfeed, ancho estéreo y parlantes virtuales fijos en el espacio.
 - **Escena 3D**: hasta 8 parlantes virtuales (sub / woofer / medios / agudos / rango completo) con escenas listas: Estéreo 2.1, Estudio, Cine 5.1, Envolvente 7.1, Club y Escenario.
-- **Acústica de sala**: alto de techo, techo plano o bombé, piso duro o alfombra, sala vacía o amueblada.
+- **Acústica de sala**: ancho y largo (3 × 3 a 16 × 20 m), alto de techo, techo plano o bombé, piso duro o alfombra, sala vacía o amueblada, y **REBOTE** (de sala muerta a muy viva).
 - **Head tracking** con AirPods o Sony WH-1000XM5: los parlantes quedan quietos en la sala cuando girás la cabeza.
 - **Modelo de cabeza** (sombra de Brown–Duda + ITD de Woodworth) con **INTENSIDAD 3D** de 0 a 200 %, y calibración del head tracking.
 - **Opciones avanzadas**, cada una con su consumo de CPU medido en tu Mac: HRTF medidas (SADIE II), directividad de parlantes, distancia real, cola binaural, predicción de giro y corrección para Sony WH-1000XM5 (AutoEq). Ver [Opciones avanzadas](#opciones-avanzadas-editor-3d--05-avanzado).
@@ -124,6 +124,18 @@ Vienen apagadas. Cada una muestra cuánto CPU suma, **medido en tu Mac** con la 
 El campo cercano y el filtro de aire se deslizan como la posición: moviendo un parlante con las opciones prendidas el test de chasquidos sigue en ×1.2.
 
 ![Directividad de parlantes por tipo](docs/img/directivity.svg)
+
+### Tamaño y rebote de la sala
+
+**ANCHO** y **LARGO** fijan las paredes (la sala solo crece si un parlante quedaría afuera, y el editor lo avisa). **REBOTE** escala cuánto devuelve cada superficie (0.3× a 1.7×, tope 0.95), qué tan brillante vuelve (corte de absorción 0.6× a 1.4×) y el RT60 de la cola (0.4× a 1.6×, hasta 2.5 s). Las líneas de la cola y los rebotes se deslizan al cambiar el tamaño, así que se puede mover en vivo.
+
+| sala | rebote | RT60 medido (T20 de la cola) |
+|---|---|---|
+| 4 × 5 m | 0 % (muerta) | 0.11 s |
+| 5 × 6 m | 50 % | 0.14 s |
+| 5 × 6 m | 100 % | 0.26 s |
+| 16 × 20 m | 50 % | 1.01 s |
+| 16 × 20 m | 100 % | 1.50 s |
 
 ### Nivel de la escena y saturación
 

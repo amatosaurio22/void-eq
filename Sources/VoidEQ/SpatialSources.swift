@@ -204,8 +204,16 @@ struct RoomAcoustics: Codable, Equatable {
     var carpet = true                   // piso con alfombra
     var furnished = true                // sala amueblada
     var mixDB: Float = -14              // reflexiones respecto del sonido directo, -18 … -6
+    var width: Float = 5                // metros, 3 … 16 (crece si un parlante queda afuera)
+    var length: Float = 6               // metros, 3 … 20
+    var reflectivity: Float = 0.5       // rebote de las superficies: 0 = muerta, 1 = muy viva
 
-    private enum CodingKeys: String, CodingKey { case enabled, ceilingHeight, vaulted, carpet, furnished, mixDB }
+    static let widthRange: ClosedRange<Float> = 3...16
+    static let lengthRange: ClosedRange<Float> = 3...20
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, ceilingHeight, vaulted, carpet, furnished, mixDB, width, length, reflectivity
+    }
 
     init() {}
 
@@ -219,6 +227,12 @@ struct RoomAcoustics: Codable, Equatable {
         furnished = try c.decodeIfPresent(Bool.self, forKey: .furnished) ?? true
         let m = try c.decodeIfPresent(Float.self, forKey: .mixDB) ?? -14
         mixDB = m.isFinite ? max(-18, min(-6, m)) : -14
+        let w = try c.decodeIfPresent(Float.self, forKey: .width) ?? 5
+        width = w.isFinite ? max(Self.widthRange.lowerBound, min(Self.widthRange.upperBound, w)) : 5
+        let l = try c.decodeIfPresent(Float.self, forKey: .length) ?? 6
+        length = l.isFinite ? max(Self.lengthRange.lowerBound, min(Self.lengthRange.upperBound, l)) : 6
+        let r = try c.decodeIfPresent(Float.self, forKey: .reflectivity) ?? 0.5
+        reflectivity = r.isFinite ? max(0, min(1, r)) : 0.5
     }
 }
 
@@ -230,9 +244,12 @@ struct RoomGeometry {
     let floorY: Double         // = -earHeight
     let ceilingY: Double       // techo sobre el oído
 
-    /// La sala mide al menos 5 × 6 m y crece para que ningún parlante quede afuera.
+    /// La sala mide lo que se eligió (ancho × largo) y crece si algún parlante quedaría afuera.
+    let grown: Bool
+
     init(room: RoomAcoustics, speakers: [VirtualSpeaker]) {
-        var maxX = 2.5, maxZ = 3.0
+        var maxX = Double(room.width) / 2, maxZ = Double(room.length) / 2
+        let asked = (maxX, maxZ)
         for sp in speakers {
             let az = Double(sp.azimuth) * .pi / 180, el = Double(sp.elevation) * .pi / 180
             let d = Double(sp.distanceMeters)
@@ -241,6 +258,7 @@ struct RoomGeometry {
         }
         halfWidth = maxX
         halfLength = maxZ
+        grown = maxX > asked.0 + 0.01 || maxZ > asked.1 + 0.01
         floorY = -Self.earHeight
         ceilingY = Double(room.ceilingHeight) - Self.earHeight
     }

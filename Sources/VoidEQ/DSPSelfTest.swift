@@ -57,6 +57,7 @@ enum DSPSelfTest {
         hrtfCheck()
         loudness()
         directivityCheck()
+        roomSizes()
         if ProcessInfo.processInfo.environment["VOIDEQ_CSV"] != nil { curves() }
         for (room, opts) in [(false, false), (true, false), (false, true), (true, true)] {
             let still = measure(moving: false, room: room, opts: opts), move = measure(moving: true, room: room, opts: opts)
@@ -363,6 +364,41 @@ enum DSPSelfTest {
                 let hi = measure(q, freq: 6000)
                 print(String(format: "CSV,%@,%d,%.2f,%.2f", name, deg, hi.0, hi.1))
             }
+        }
+    }
+
+    /// Tamaño y rebote: tiempo en caer 30 dB después de cortar un ruido (×2 = RT60 aprox.) y nivel de la sala.
+    static func roomSizes() {
+        let sr = 48000.0, block = 256
+        for (w, l, r) in [(Float(4), Float(5), Float(0)), (5, 6, 0.5), (5, 6, 1), (16, 20, 0.5), (16, 20, 1)] {
+            var q = DSPParams(); q.sceneEnabled = true; q.crossfeed = 0
+            q.room.enabled = true; q.room.halfWidth = w / 2; q.room.halfLength = l / 2; q.room.reflectivity = r
+            q.sources = [SpatialDSPSource(active: true, azimuth: 0.5, distanceMeters: 1.5)]
+            let dsp = DSP(); dsp.setSampleRate(sr); dsp.apply(q, reset: true)
+            let inBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2), outBuf = UnsafeMutablePointer<Float>.allocate(capacity: block * 2)
+            defer { inBuf.deallocate(); outBuf.deallocate() }
+            var inList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: inBuf))
+            var outList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(block * 8), mData: outBuf))
+            var seed: UInt32 = 9, env: [Float] = []
+            for b in 0..<1200 {
+                for i in 0..<block {
+                    seed = seed &* 1664525 &+ 1013904223
+                    let x: Float = b < 400 ? (Float(seed >> 8) / Float(1 << 24) - 0.5) * 0.4 : 0
+                    inBuf[2*i] = x; inBuf[2*i+1] = x
+                }
+                dsp.process(&inList, &outList)
+                var e: Float = 0
+                for i in 0..<(block * 2) { e += outBuf[i] * outBuf[i] }
+                env.append(e)
+            }
+            // T20 de la cola sola: de −5 a −25 dB respecto de donde arranca la cola, × 3 = RT60.
+            let ref = env[401..<404].reduce(0, +) / 3
+            func level(_ b: Int) -> Float { 10 * log10f(env[b] / ref + 1e-15) }
+            let b5 = (401..<env.count).first { level($0) < -5 } ?? 401
+            let b25 = (b5..<env.count).first { level($0) < -25 } ?? env.count
+            let rt = Double(b25 - b5) * Double(block) / sr * 3
+            let roomDB = 10 * log10f(env[380..<400].reduce(0, +) / 20)
+            print(String(format: "sala %2.0f×%2.0f m, rebote %3.0f%%: RT60 ≈ %.2f s · nivel total %.1f dB", w, l, r * 100, rt, roomDB))
         }
     }
 }

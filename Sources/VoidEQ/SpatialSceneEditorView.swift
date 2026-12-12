@@ -262,6 +262,14 @@ struct SpatialSceneEditorView: View {
                 NToggle(on: $model.s.room.enabled, label: "Acústica de sala")
             }
             Group {
+                DotSlider(label: "ANCHO", value: r.width, range: RoomAcoustics.widthRange,
+                          display: String(format: "%.1f M", r.width)) { v in
+                    model.s.room.width = (v * 2).rounded() / 2
+                }
+                DotSlider(label: "LARGO", value: r.length, range: RoomAcoustics.lengthRange,
+                          display: String(format: "%.1f M", r.length)) { v in
+                    model.s.room.length = (v * 2).rounded() / 2
+                }
                 DotSlider(label: "ALTO DE TECHO", value: r.ceilingHeight, range: 2.2...4.5,
                           display: String(format: "%.1f M", r.ceilingHeight)) { v in
                     model.s.room.ceilingHeight = (v * 10).rounded() / 10
@@ -281,12 +289,21 @@ struct SpatialSceneEditorView: View {
                     Pill(text: "VACÍO", selected: !r.furnished) { model.s.room.furnished = false }
                     Pill(text: "AMUEBLADO", selected: r.furnished) { model.s.room.furnished = true }
                 }
+                DotSlider(label: "REBOTE", value: r.reflectivity, range: 0...1,
+                          display: r.reflectivity < 0.2 ? "MUERTA" : r.reflectivity > 0.8 ? "MUY VIVA"
+                              : "\(Int((r.reflectivity * 100).rounded()))%") { v in
+                    model.s.room.reflectivity = (v * 20).rounded() / 20
+                }
                 DotSlider(label: "MEZCLA SALA", value: r.mixDB, range: -18...(-6),
                           display: String(format: "%.0f DB", r.mixDB)) { v in
                     model.s.room.mixDB = v.rounded()
                 }
-                Text("6 REFLEXIONES TEMPRANAS + COLA DIFUSA · GIRAN CON LA CABEZA")
-                    .font(NT.mono(7)).tracking(1).foregroundStyle(NT.dim)
+                let g = RoomGeometry(room: r, speakers: model.s.virtualSpeakers)
+                Text(g.grown
+                     ? String(format: "LA SALA QUEDA DE %.1f × %.1f M PARA QUE ENTREN LOS PARLANTES", g.halfWidth * 2, g.halfLength * 2)
+                     : "6 REFLEXIONES TEMPRANAS + COLA DIFUSA · GIRAN CON LA CABEZA")
+                    .font(NT.mono(7)).tracking(1).foregroundStyle(g.grown ? NT.red : NT.dim)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .disabled(!r.enabled)
             .opacity(r.enabled ? 1 : 0.35)
@@ -413,6 +430,7 @@ struct AdvancedOptionsPanel: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(NT.mono(9, .medium)).tracking(1.5).foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(detail).font(NT.mono(7)).tracking(1).foregroundStyle(NT.dim)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(costText(cost)).font(NT.mono(8, .medium)).tracking(1)

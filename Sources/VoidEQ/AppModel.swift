@@ -371,7 +371,8 @@ final class AppModel: ObservableObject {
         let g = RoomGeometry(room: s.room, speakers: s.virtualSpeakers)
         return RoomDSPParams(enabled: s.room.enabled, halfWidth: Float(g.halfWidth), halfLength: Float(g.halfLength),
                              floorY: Float(g.floorY), ceilingY: Float(g.ceilingY), vaulted: s.room.vaulted,
-                             carpet: s.room.carpet, furnished: s.room.furnished, mixDB: s.room.mixDB)
+                             carpet: s.room.carpet, furnished: s.room.furnished, mixDB: s.room.mixDB,
+                             reflectivity: s.room.reflectivity)
     }
 
     private func updateEQResponse() {
