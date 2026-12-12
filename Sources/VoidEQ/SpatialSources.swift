@@ -303,7 +303,7 @@ struct SpatialScenePreset: Identifiable {
             S(name: "BL", band: .fullRange, channel: .left, azimuth: -145, elevation: 25, distanceMeters: 7, gainDB: -5),
             S(name: "BR", band: .fullRange, channel: .right, azimuth: 145, elevation: 25, distanceMeters: 7, gainDB: -5),
             S(name: "LFE", band: .subwoofer, channel: .mix, azimuth: 0, elevation: -5, distanceMeters: 8),
-        ], room: room(14, 20, 7, reflect: 0.35, mix: -15), props: cinemaProps),
+        ], room: room(14, 20, 7, carpet: false, reflect: 0.35, mix: -15), props: cinemaProps),
         SpatialScenePreset(name: "ENVOLVENTE 7.1", detail: "Rodeado · 6 × 7 m", speakers: [
             S(name: "FL", band: .fullRange, channel: .left, azimuth: -30),
             S(name: "C", band: .fullRange, channel: .mix, azimuth: 0, gainDB: -3),

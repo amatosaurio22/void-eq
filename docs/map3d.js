@@ -53,7 +53,7 @@ export class Map3D {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.onSelect = onSelect; this.onMove = onMove;
-    this.state = { speakers: [], selected: null, room: null, enabled: true, level: 0 };
+    this.state = { speakers: [], selected: null, room: null, props: [], enabled: true, level: 0 };
     this.showBounces = true;
     this.cam = { yaw: 0.55, pitch: 0.62, dist: 7.2 };
     this.camTarget = null;
@@ -123,7 +123,7 @@ export class Map3D {
       const horizontal = Math.hypot(p.x, p.z);
       const dist = horizontal / Math.max(0.2, Math.cos(sp.el * Math.PI / 180));
       const az = Math.atan2(p.x, -p.z) * 180 / Math.PI;
-      this.onMove(sp.id, Math.round(az / 5) * 5, Math.max(0.5, Math.min(3, Math.round(dist * 10) / 10)));
+      this.onMove(sp.id, Math.round(az / 5) * 5, Math.max(0.5, Math.min(10, Math.round(dist * 10) / 10)));
     }
   }
 
@@ -157,6 +157,7 @@ export class Map3D {
     const lvl = enabled ? Math.min(1, Math.max(0, (20 * Math.log10(Math.max(level, 1e-5)) + 48) / 48)) : 0;
 
     if (room) this.drawRoom(room, cam, put); else this.drawOpenFloor(put);
+    this.drawProps(put);
     this.drawSpeakers(put, lvl, time);
     if (room && this.showBounces) this.drawBounces(put, room, time);
     this.drawHead(cam, put);
@@ -228,7 +229,7 @@ export class Map3D {
     } else {
       for (let i = 0; i < 4; i++) if (far[i]) { const a = corners[i], b = corners[(i + 1) % 4]; line(v(a.x, cy, a.z), v(b.x, cy, b.z)); }
     }
-    if (room.furnished) {
+    if (room.furnished && !this.state.props?.length) {
       const grey = [140, 140, 140];
       const box = (a, b) => {
         for (const yy of [a.y, b.y]) for (const zz of [a.z, b.z]) line(v(a.x, yy, zz), v(b.x, yy, zz), 0.08, grey, 1);
@@ -243,6 +244,64 @@ export class Map3D {
     for (let f = 0.3; f <= L - 0.1; f += 0.1) put(v(0, fy, -f), 0.016, RED, 0.55);
   }
 
+  /** Decorado de la escena (consola, monitor, órgano, butacas, escenario…). No suena. */
+  drawProps(put) {
+    const ink = [158, 158, 158], dim = [102, 102, 102];
+    const P = a => v(a[0], a[1], a[2]);
+    const line = (a, b, step, col, alpha, size) => {
+      const n = Math.max(1, Math.floor(len(sub(b, a)) / step));
+      for (let i = 0; i <= n; i++) put(add(a, mul(sub(b, a), i / n)), size, col, alpha, 0.5);
+    };
+    // Paso de puntos según el tamaño: lo grande (escenario, butacas) no se llena de puntos.
+    const stepOf = (a, b) => Math.max(0.05, Math.min(0.2, Math.max(Math.abs(b[0] - a[0]), Math.abs(b[2] - a[2])) / 40));
+    for (const [type, a, b] of this.state.props ?? []) {
+      if (type === 'box') {
+        const st = stepOf(a, b);
+        for (const yy of [a[1], b[1]]) for (const zz of [a[2], b[2]]) line(v(a[0], yy, zz), v(b[0], yy, zz), st, ink, 1, 0.011);
+        for (const xx of [a[0], b[0]]) for (const zz of [a[2], b[2]]) line(v(xx, a[1], zz), v(xx, b[1], zz), st, ink, 1, 0.011);
+        for (const xx of [a[0], b[0]]) for (const yy of [a[1], b[1]]) line(v(xx, yy, a[2]), v(xx, yy, b[2]), st, ink, 1, 0.011);
+      } else if (type === 'panel') {
+        const st = Math.max(0.06, stepOf(a, b) * 1.4);
+        const flatY = Math.abs(b[1] - a[1]) < 1e-6;
+        const u = flatY ? v(b[0] - a[0], 0, 0) : (Math.abs(b[0] - a[0]) > Math.abs(b[2] - a[2]) ? v(b[0] - a[0], 0, 0) : v(0, 0, b[2] - a[2]));
+        const w = flatY ? v(0, 0, b[2] - a[2]) : v(0, b[1] - a[1], 0);
+        const nu = Math.max(2, Math.floor(len(u) / st)), nw = Math.max(2, Math.floor(len(w) / st));
+        for (let i = 0; i <= nu; i++) for (let j = 0; j <= nw; j++) {
+          const edge = i === 0 || j === 0 || i === nu || j === nw;
+          const p = add(add(P(a), mul(u, i / nu)), mul(w, j / nw));
+          put(p, edge ? 0.013 : 0.011, edge ? WHITE : [191, 191, 191], edge ? 0.85 : 0.35 + 0.15 * Math.sin(i + j), 0.5);
+        }
+      } else if (type === 'keys') {
+        // Teclas blancas a lo largo del lado mayor, negras en el patrón 2-3.
+        const alongZ = Math.abs(b[2] - a[2]) > Math.abs(b[0] - a[0]);
+        const L = alongZ ? b[2] - a[2] : b[0] - a[0];
+        const n = Math.max(7, Math.floor(Math.abs(L) / 0.023)), black = new Set([0, 1, 3, 4, 5]);
+        for (let k = 0; k <= n; k++) {
+          const t = k / n;
+          const p0 = alongZ ? v(a[0], b[1], a[2] + L * t) : v(a[0] + L * t, b[1], a[2]);
+          const p1 = alongZ ? v(b[0], b[1], a[2] + L * t) : v(a[0] + L * t, b[1], b[2]);
+          line(p0, p1, 0.03, WHITE, 0.8, 0.008);
+          if (k < n && black.has(k % 7)) {
+            const q = alongZ ? v(0, 0.012, L / n * 0.5) : v(L / n * 0.5, 0.012, 0);
+            put(add(add(p0, mul(sub(p1, p0), 0.6)), q), 0.012, [38, 38, 38], 1, 0.6);
+          }
+        }
+      } else if (type === 'faders') {
+        // Grilla de perillas y una fila de faders rojos.
+        const flatY = Math.abs(b[1] - a[1]) < 0.1;
+        const cols = Math.max(3, Math.floor(Math.max(Math.abs(b[0] - a[0]), flatY ? 0 : Math.abs(b[2] - a[2])) / 0.06)), rows = 4;
+        for (let c = 0; c <= cols; c++) for (let r = 0; r <= rows; r++) {
+          const t = c / cols, s = r / rows, fader = r === rows;
+          const p = flatY ? v(a[0] + (b[0] - a[0]) * t, b[1] + 0.004, a[2] + (b[2] - a[2]) * s)
+                          : v(a[0], a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * t);
+          put(p, fader ? 0.012 : 0.009, fader ? RED : dim, fader ? 0.85 : 1, 0.5);
+        }
+      } else if (type === 'line') {
+        line(P(a), P(b), 0.06, ink, 1, 0.012);
+      }
+    }
+  }
+
   drawSpeakers(put, lvl, time) {
     const { speakers, selected, enabled } = this.state;
     for (const sp of speakers) {
@@ -251,7 +310,7 @@ export class Map3D {
       const c = speakerPosition(sp);
       const size = CABINET[sp.band], half = size / 2;
       const n = sp.band === 'sub' ? 5 : 4;
-      const az = sp.az * Math.PI / 180;
+      const az = (sp.az + (this.state.aimOn ? sp.aim ?? 0 : 0)) * Math.PI / 180;
       const fwd = v(-Math.sin(az), 0, Math.cos(az)), right = v(Math.cos(az), 0, Math.sin(az)), up = v(0, 1, 0);
       for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) {
         if (!(i === 0 || j === 0 || k === 0 || i === n - 1 || j === n - 1 || k === n - 1)) continue;
@@ -282,9 +341,10 @@ export class Map3D {
     const g = roomGeometry(room, this.state.speakers);
     const ceil = room.vaulted ? g.ceilY + 0.6 : g.ceilY;     // mismo plano que usa el DSP
     const mix = Math.pow(10, room.mixDB / 20) * 2.6;           // misma calibración que el DSP
+    const refl = Math.max(0, Math.min(1, room.reflectivity ?? 0.5)), rg = 0.3 + 1.4 * refl, rf = 0.6 + 0.8 * refl;
     const surf = {
-      PISO: room.carpet ? [0.42, 1400, 'ALFOMBRA'] : [0.7, 11000, 'PISO DURO'],
-      TECHO: room.vaulted ? [0.5, 6000, 'TECHO BOMBÉ'] : [0.6, 8000, 'TECHO PLANO'],
+      PISO: room.carpet ? [Math.min(0.95, 0.42 * rg), 1400 * rf, 'ALFOMBRA'] : [Math.min(0.95, 0.7 * rg), 11000 * rf, 'PISO DURO'],
+      TECHO: room.vaulted ? [Math.min(0.95, 0.5 * rg), 6000 * rf, 'TECHO BOMBÉ'] : [Math.min(0.95, 0.6 * rg), 8000 * rf, 'TECHO PLANO'],
     };
     const out = [];
     for (const sp of this.state.speakers) {

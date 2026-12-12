@@ -72,8 +72,15 @@ struct Settings: Codable, Equatable {
         hrtf = try c.decodeIfPresent(Bool.self, forKey: .hrtf) ?? false
         headphoneEQ = try c.decodeIfPresent(Bool.self, forKey: .headphoneEQ) ?? false
         directivity = try c.decodeIfPresent(Bool.self, forKey: .directivity) ?? false
-        scenePreset = SpatialScenePreset.migrate(String((try c.decodeIfPresent(String.self, forKey: .scenePreset) ?? SpatialScenePreset.custom).prefix(24)))
-        decor = SpatialScenePreset.migrate(String((try c.decodeIfPresent(String.self, forKey: .decor) ?? scenePreset).prefix(24)))
+        // Ajustes de antes de las escenas grandes (no tienen `decor`): CINE 5.1 y ESCENARIO pasan a MINI.
+        let saved = String((try c.decodeIfPresent(String.self, forKey: .scenePreset) ?? SpatialScenePreset.custom).prefix(24))
+        if let d = try c.decodeIfPresent(String.self, forKey: .decor) {
+            scenePreset = saved
+            decor = String(d.prefix(24))
+        } else {
+            scenePreset = SpatialScenePreset.migrate(saved)
+            decor = scenePreset
+        }
         savedPresets = (try c.decodeIfPresent([SavedPreset].self, forKey: .savedPresets) ?? [])
             .filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .map { SavedPreset(id: $0.id, name: String($0.name.prefix(24)), gains: Self.normalizedGains($0.gains)) }

@@ -1,6 +1,7 @@
 // VOID EQ — versión web. Captura el audio de otra pestaña y lo procesa con el mismo DSP que la app de Mac.
-import { BANDS, MAX_SOURCES, eqResponseDB, preampDB } from './dsp.js';
+import { BANDS, MAX_SOURCES, eqResponseDB, preampDB, roomGeometry, parseHRTF, parseAutoEq, VoidDSP } from './dsp.js';
 import { Map3D, SHORT } from './map3d.js';
+import { SCENES, ROOM_DEFAULTS, sceneNamed, migrateScene } from './scenes.js';
 
 const $ = id => document.getElementById(id);
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -16,34 +17,31 @@ const EQ_PRESETS = {
 const BAND_LABEL = ['31', '62', '125', '250', '500', '1K', '2K', '4K', '8K', '16K'];
 const BAND_NAMES = { full: 'Completo', sub: 'Subwoofer', woofer: 'Woofer', mid: 'Medios', tweeter: 'Agudos' };
 
-const S = (name, band, channel, az, el = 0, dist = 1.2, gainDB = 0) => ({ name, band, channel, az, el, dist, gainDB, muted: false });
-const SCENES = [
-  { name: 'ESTÉREO 2.1', detail: 'Dos monitores + sub', speakers: [S('L', 'full', 'L', -30), S('R', 'full', 'R', 30), S('SUB', 'sub', 'LR', 0, -20, 1.5)] },
-  { name: 'ESTUDIO', detail: 'Campo cercano, seco', speakers: [S('L', 'full', 'L', -30, 0, 0.8), S('R', 'full', 'R', 30, 0, 0.8), S('SUB', 'sub', 'LR', 0, -15, 1.0, -3)] },
-  { name: 'CINE 5.1', detail: 'Frente, centro y surround', speakers: [S('FL', 'full', 'L', -30), S('C', 'full', 'LR', 0, 0, 1.2, -3), S('FR', 'full', 'R', 30),
-    S('SL', 'full', 'L', -110, 10, 1.2, -3), S('SR', 'full', 'R', 110, 10, 1.2, -3), S('LFE', 'sub', 'LR', 0, -20, 1.6)] },
-  { name: 'ENVOLVENTE 7.1', detail: 'Rodeado de parlantes', speakers: [S('FL', 'full', 'L', -30), S('C', 'full', 'LR', 0, 0, 1.2, -3), S('FR', 'full', 'R', 30),
-    S('SL', 'full', 'L', -90, 8, 1.2, -4), S('SR', 'full', 'R', 90, 8, 1.2, -4), S('BL', 'full', 'L', -150, 12, 1.2, -6),
-    S('BR', 'full', 'R', 150, 12, 1.2, -6), S('LFE', 'sub', 'LR', 0, -20, 1.6)] },
-  { name: 'CLUB', detail: 'Torres de 3 vías + subs', speakers: [S('TOP L', 'tweeter', 'L', -40, 28, 2.6), S('TOP R', 'tweeter', 'R', 40, 28, 2.6),
-    S('MID L', 'mid', 'L', -40, 10, 2.6), S('MID R', 'mid', 'R', 40, 10, 2.6), S('LOW L', 'woofer', 'L', -40, -8, 2.6),
-    S('LOW R', 'woofer', 'R', 40, -8, 2.6), S('SUB L', 'sub', 'LR', -18, -25, 2.0), S('SUB R', 'sub', 'LR', 18, -25, 2.0)] },
-  { name: 'ESCENARIO', detail: 'En vivo, con ambiente', speakers: [S('PA L', 'full', 'L', -45, 12, 3), S('VOZ', 'mid', 'LR', 0, 4, 2.6),
-    S('PA R', 'full', 'R', 45, 12, 3), S('SUB', 'sub', 'LR', 0, -22, 2.8), S('SALA L', 'full', 'L', -135, 30, 3, -9), S('SALA R', 'full', 'R', 135, 30, 3, -9)] },
-];
+const S = (name, band, channel, az, el = 0, dist = 1.2, gainDB = 0) => ({ name, band, channel, az, el, dist, gainDB, muted: false, aim: 0 });
 const CUSTOM = 'PERSONALIZADA';
 const withIds = list => list.map(s => ({ ...s, id: uid() }));
 
+const OPTIONS = [
+  { key: 'hrtf', title: 'HRTF MEDIDAS', text: 'Cabeza y orejas reales (SADIE II, U. de York) en vez de la esfera' },
+  { key: 'directivity', title: 'DIRECTIVIDAD DE PARLANTES', text: 'Los agudos salen hacia donde apunta cada parlante; los rebotes salen más opacos' },
+  { key: 'distanceCues', title: 'DISTANCIA REAL', text: 'Lejos: menos agudos (aire). Cerca de 1 m: el oído de ese lado recibe más' },
+  { key: 'binauralTail', title: 'COLA BINAURAL', text: 'La reverb llega a los dos oídos como en una cabeza real: graves juntos, agudos separados' },
+  { key: 'headphoneEQ', title: 'CORRECCIÓN XM5', text: 'Aplana la respuesta de los Sony WH-1000XM5 (AutoEq, 10 filtros)' },
+];
 const DEFAULTS = {
-  power: true, eqOn: true, gains: [...EQ_PRESETS.PLANO], preset: 'PLANO',
+  v: 2, power: true, eqOn: true, gains: [...EQ_PRESETS.PLANO], preset: 'PLANO',
   spatialOn: true, width: 1, crossfeed: 0.3, strength: 1, sceneOn: true,
-  scene: 'CINE 5.1', speakers: withIds(SCENES[2].speakers),
-  room: { enabled: true, height: 2.7, vaulted: false, carpet: true, furnished: true, mixDB: -14 },
+  scene: 'MINI CINE 5.1', decor: 'MINI CINE 5.1', speakers: withIds(sceneNamed('MINI CINE 5.1').speakers),
+  room: { ...ROOM_DEFAULTS, ...sceneNamed('MINI CINE 5.1').room, enabled: true },
+  hrtf: false, directivity: false, distanceCues: false, binauralTail: false, headphoneEQ: false,
 };
 const KEY = 'voideq.web.v1';
 let st;
 try { st = { ...structuredClone(DEFAULTS), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { st = structuredClone(DEFAULTS); }
-st.room = { ...DEFAULTS.room, ...st.room };
+st.room = { ...ROOM_DEFAULTS, ...st.room };
+st.room.height = Math.max(2.2, Math.min(8, st.room.height));
+st.speakers.forEach(sp => { sp.aim ??= 0; });
+if (!(st.v >= 2)) { st.scene = migrateScene(st.scene); st.decor = st.scene; st.v = 2; }   // ajustes de antes de las escenas grandes
 let selected = null;
 
 // ---------- Audio ----------
@@ -54,6 +52,8 @@ function dspParams() {
   return {
     bypass: !st.power, eqOn: st.eqOn, gains: st.gains, spatialOn: st.spatialOn, width: st.width,
     crossfeed: st.crossfeed, strength: st.strength ?? 1, sceneOn: st.sceneOn, speakers: st.speakers.slice(0, MAX_SOURCES), room: st.room,
+    hrtf: st.hrtf && !!res.hrtf, directivity: st.directivity, distanceCues: st.distanceCues, binauralTail: st.binauralTail,
+    headphoneEQ: st.headphoneEQ && !!res.xm5, hpFilters: res.xm5,
   };
 }
 
@@ -67,6 +67,8 @@ async function ensureContext() {
   });
   node.port.onmessage = e => { level = e.data.level; };
   node.connect(ctx.destination);
+  await resReady;
+  if (res.hrtf) node.port.postMessage({ hrtf: res.hrtf });
   node.port.postMessage(dspParams());
   $('sr').textContent = `${(ctx.sampleRate / 1000).toFixed(1)} KHZ · AUDIOWORKLET · 32 BIT FLOAT`;
 }
@@ -126,6 +128,70 @@ async function playFile(file) {
   srcNode.connect(node);
   await mediaEl.play();
   setStatus(`ARCHIVO · ${file.name}`.slice(0, 48).toUpperCase(), true);
+}
+
+// ---------- Recursos (HRTF y corrección XM5) ----------
+
+const res = { hrtf: null, xm5: null };
+const resReady = Promise.all([
+  fetch('res/hrtf-sadie-d2.bin').then(r => r.ok ? r.arrayBuffer() : null).then(b => { res.hrtf = b && parseHRTF(b); }).catch(() => {}),
+  fetch('res/autoeq-sony-wh-1000xm5.txt').then(r => r.ok ? r.text() : null).then(t => { res.xm5 = t && parseAutoEq(t); }).catch(() => {}),
+]);
+
+// ---------- Opciones avanzadas y su consumo ----------
+
+let costs = null;
+
+function buildOptions() {
+  const box = $('options');
+  box.innerHTML = OPTIONS.map(o => `
+    <div class="opt" data-opt="${o.key}">
+      <div><b>${o.title}</b><small>${o.text}</small><em data-cost></em></div>
+      <label class="toggle"><input type="checkbox"><span></span></label>
+    </div>`).join('');
+  box.querySelectorAll('.opt').forEach(row => {
+    row.querySelector('input').onchange = e => { st[row.dataset.opt] = e.target.checked; commit(); };
+  });
+}
+
+function renderOptions() {
+  document.querySelectorAll('.opt').forEach(row => {
+    const k = row.dataset.opt, available = k === 'hrtf' ? !!res.hrtf : k === 'headphoneEQ' ? !!res.xm5 : true;
+    row.querySelector('input').checked = !!st[k] && available;
+    row.classList.toggle('disabled', !available);
+    const c = costs?.[k];
+    row.querySelector('[data-cost]').textContent = !available ? 'NO SE PUDO CARGAR'
+      : c == null ? 'CONSUMO: MIDIENDO…' : `CONSUMO: +${c.toFixed(1)}% DE UN NÚCLEO${c >= 3 ? ' · PESADO' : ''}`;
+  });
+  $('costBase').textContent = costs ? `BASE ${costs.base.toFixed(1)}% CPU` : '';
+}
+
+/** Mide cuánto procesador agrega cada opción: 1 s de audio con la escena actual en un motor aparte. */
+function measureCosts() {
+  const sr = ctx?.sampleRate ?? 48000, N = 128, len = sr;
+  const L = new Float32Array(len), R = new Float32Array(len), oL = new Float32Array(N), oR = new Float32Array(N);
+  for (let i = 0; i < len; i++) { L[i] = Math.random() - 0.5; R[i] = Math.random() - 0.5; }
+  const base = { ...dspParams(), bypass: false, spatialOn: true, sceneOn: true, room: { ...st.room, enabled: true },
+    hrtf: false, directivity: false, distanceCues: false, binauralTail: false, headphoneEQ: false };
+  const time = p => {
+    let best = Infinity;
+    for (let pass = 0; pass < 3; pass++) {
+      const d = new VoidDSP(sr);
+      if (p.hrtf) d.setHRTF(res.hrtf);
+      d.setParams(p);
+      const t0 = performance.now();
+      for (let i = 0; i < len; i += N) d.process(L.subarray(i, i + N), R.subarray(i, i + N), oL, oR, N);
+      best = Math.min(best, performance.now() - t0);
+    }
+    return best / 10;     // ms por segundo de audio → % de un núcleo
+  };
+  const b = time(base);
+  costs = { base: b };
+  for (const o of OPTIONS) {
+    if ((o.key === 'hrtf' && !res.hrtf) || (o.key === 'headphoneEQ' && !res.xm5)) continue;
+    costs[o.key] = Math.max(0, time({ ...base, [o.key]: true }) - b);
+  }
+  renderOptions();
 }
 
 // ---------- Estado → DSP + UI ----------
@@ -215,13 +281,24 @@ function renderLight() {
   $('crossfeed').value = Math.round(st.crossfeed * 100); $('crossV').textContent = `${Math.round(st.crossfeed * 100)}%`;
   $('sceneName').textContent = st.scene;
   $('roomOn').checked = st.room.enabled;
+  $('rwidth').value = st.room.width * 2; $('rwidthV').textContent = `${st.room.width.toFixed(1)} M`;
+  $('rlength').value = st.room.length * 2; $('rlengthV').textContent = `${st.room.length.toFixed(1)} M`;
   $('height').value = Math.round(st.room.height * 10); $('heightV').textContent = `${st.room.height.toFixed(1)} M`;
+  const rf = st.room.reflectivity;
+  $('refl').value = Math.round(rf * 100); $('reflV').textContent = rf <= 0.001 ? 'MUERTA' : rf >= 0.999 ? 'MUY VIVA' : `${Math.round(rf * 100)}%`;
+  const geo = roomGeometry(st.room, st.speakers.filter(s => !s.muted));
+  $('roomNote').textContent = geo.grown
+    ? `LA SALA QUEDA DE ${(geo.W * 2).toFixed(1)} × ${(geo.L * 2).toFixed(1)} M PARA QUE ENTREN LOS PARLANTES`
+    : '6 REFLEXIONES TEMPRANAS POR PARLANTE (FUENTES IMAGEN) + COLA DIFUSA FDN';
+  $('roomNote').classList.toggle('warn', geo.grown);
+  renderOptions();
   $('mix').value = st.room.mixDB; $('mixV').textContent = `${st.room.mixDB} DB`;
   document.querySelectorAll('[data-room]').forEach(g => g.querySelectorAll('button').forEach(b =>
     b.classList.toggle('on', +b.dataset.v === +st.room[g.dataset.room])));
   $('roomCtl').classList.toggle('disabled', !st.room.enabled);
   drawCurve();
-  map.set({ speakers: st.speakers, selected, room: st.room.enabled ? st.room : null, enabled: st.power && st.spatialOn && st.sceneOn });
+  map.set({ speakers: st.speakers, selected, room: st.room.enabled ? st.room : null, props: sceneNamed(st.decor)?.props ?? [],
+            aimOn: st.directivity, enabled: st.power && st.spatialOn && st.sceneOn });
 }
 
 function scenePreview(canvas, speakers, on) {
@@ -249,7 +326,11 @@ function render() {
     const t = document.createElement('button');
     t.className = 'tile' + (on ? ' on' : '');
     t.innerHTML = `<canvas></canvas><b>${sc.name}</b><small>${sc.detail.toUpperCase()}</small>`;
-    t.onclick = () => { st.speakers = withIds(sc.speakers); st.scene = sc.name; st.sceneOn = true; selected = null; commit(); };
+    t.onclick = () => {
+      st.speakers = withIds(sc.speakers); st.scene = sc.name; st.decor = sc.name; st.sceneOn = true; selected = null;
+      st.room = { ...ROOM_DEFAULTS, ...sc.room, enabled: st.room.enabled };
+      commit();
+    };
     tiles.appendChild(t);
     requestAnimationFrame(() => scenePreview(t.querySelector('canvas'), sc.speakers, on));
   }
@@ -277,6 +358,7 @@ function updateSpeaker(id, fn, { rebuild = false } = {}) {
   fn(sp);
   sp.az = Math.max(-180, Math.min(180, sp.az)); sp.el = Math.max(-60, Math.min(60, sp.el));
   sp.dist = Math.max(0.5, Math.min(10, sp.dist)); sp.gainDB = Math.max(-24, Math.min(12, sp.gainDB));
+  sp.aim = Math.max(-90, Math.min(90, sp.aim ?? 0));
   if (st.scene !== CUSTOM) rebuild = true;   // redibuja las miniaturas de escenas una vez
   markCustom();
   commit({ rebuild });
@@ -287,7 +369,8 @@ function slider(label, key, min, max, step, fmt) {
   return `<div class="slider"><div class="sl-head"><span>${label}</span><b data-out="${key}"></b></div>
     <input type="range" data-key="${key}" min="${min}" max="${max}" step="${step}"></div>`;
 }
-const FMT = { az: v => `${v}°`, el: v => `${v}°`, dist: v => `${v.toFixed(1)} M`, gainDB: v => `${v > 0 ? '+' : ''}${v} DB` };
+const FMT = { az: v => `${v}°`, el: v => `${v}°`, dist: v => `${v.toFixed(1)} M`, gainDB: v => `${v > 0 ? '+' : ''}${v} DB`,
+  aim: v => v === 0 ? 'AL OYENTE' : `${v > 0 ? '+' : ''}${v}°` };
 
 function renderInspector() {
   const box = $('inspector');
@@ -303,6 +386,7 @@ function renderInspector() {
     <div class="pills">${Object.keys(SHORT).map(b => `<button class="pill${sp.band === b ? ' on' : ''}" data-band="${b}" title="${BAND_NAMES[b]}">${SHORT[b]}</button>`).join('')}</div>
     ${slider('AZIMUT', 'az', -180, 180, 5)}${slider('ALTURA', 'el', -60, 60, 5)}
     ${slider('DISTANCIA', 'dist', 0.5, 10, 0.1)}${slider('GANANCIA', 'gainDB', -24, 12, 1)}
+    <div class="${st.directivity ? '' : 'disabled'}" title="Prendé DIRECTIVIDAD en AVANZADO">${slider('ORIENTACIÓN', 'aim', -90, 90, 5)}</div>
     <div class="inline"><span class="label">SILENCIAR</span><label class="toggle"><input type="checkbox" data-mute><span></span></label></div>
     <button class="pill" data-del>ELIMINAR PARLANTE</button>`;
   box.querySelector('.name-in').oninput = e => updateSpeaker(sp.id, s => { s.name = e.target.value.slice(0, 24) || '—'; });
@@ -351,6 +435,10 @@ $('width').oninput = e => { st.width = +e.target.value / 100; commit({ rebuild: 
 $('crossfeed').oninput = e => { st.crossfeed = +e.target.value / 100; commit({ rebuild: false }); };
 $('roomOn').onchange = e => { st.room.enabled = e.target.checked; commit({ rebuild: false }); };
 $('height').oninput = e => { st.room.height = +e.target.value / 10; commit({ rebuild: false }); };
+$('rwidth').oninput = e => { st.room.width = +e.target.value / 2; commit({ rebuild: false }); };
+$('rlength').oninput = e => { st.room.length = +e.target.value / 2; commit({ rebuild: false }); };
+$('refl').oninput = e => { st.room.reflectivity = +e.target.value / 100; commit({ rebuild: false }); };
+$('measure').onclick = () => measureCosts();
 $('mix').oninput = e => { st.room.mixDB = +e.target.value; commit({ rebuild: false }); };
 document.querySelectorAll('[data-room]').forEach(g => g.querySelectorAll('button').forEach(b =>
   b.onclick = () => { st.room[g.dataset.room] = b.dataset.v === '1'; commit({ rebuild: false }); }));
@@ -366,7 +454,9 @@ window.addEventListener('resize', drawCurve);
 
 drawLogo();
 buildEQ();
+buildOptions();
 render();
+resReady.then(() => { renderOptions(); setTimeout(measureCosts, 300); });
 if (!navigator.mediaDevices?.getDisplayMedia) {
   hint('Este navegador no puede capturar el audio de otras pestañas (Safari y Firefox no lo permiten). Usá Chrome o Edge de escritorio, o probá con <b>ARCHIVO</b>.', true);
 }

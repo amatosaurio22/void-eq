@@ -16,7 +16,7 @@ App de macOS (14.4+) que ecualiza y espacializa **todo el audio del sistema** pa
 
 <img src="docs/img/menubar.png" width="320" alt="VOID EQ en la barra de menús">
 
-**▶ Versión web:** [amatosaurio22.github.io/void-eq](https://amatosaurio22.github.io/void-eq/). Procesa el audio de otra pestaña de Chrome o Edge (YouTube, Spotify web…) con el mismo motor: EQ, escena 3D, modelo de cabeza y acústica de sala; sin head tracking ni las opciones avanzadas. Ver [Versión web](#versión-web).
+**▶ Versión web:** [amatosaurio22.github.io/void-eq](https://amatosaurio22.github.io/void-eq/). Procesa el audio de otra pestaña de Chrome o Edge (YouTube, Spotify web…) con el mismo motor: EQ, escenas con su sala y decorado, modelo de cabeza, acústica de sala con tamaño y rebote, y las opciones avanzadas (HRTF, directividad, distancia real, cola binaural, corrección XM5); sin head tracking. Ver [Versión web](#versión-web).
 
 > El head tracking de los Sony WH-1000XM5 funciona gracias a **[Sony Head Tracker](https://github.com/NicholasSlattery/sony-head-tracker)** de **[Nicholas Slattery](https://github.com/NicholasSlattery)** (licencia MIT). Ver [Créditos](#créditos).
 
@@ -302,9 +302,11 @@ $$y = \begin{cases} x & |x|\le 0.85\\ \mathrm{sgn}(x)\big[0.85 + 0.15\tanh\big(\
 
 `docs/` es una versión para el navegador que se publica con GitHub Pages:
 
-- **`dsp.js`**: el mismo motor que `DSP.swift`, portado a JavaScript (EQ, crossfeed, ancho, escena 3D, fuentes imagen, FDN y soft clip). Corre dentro de un **AudioWorklet** (`worklet.js`), muestra por muestra y sin reservar memoria en el loop de audio.
+- **`dsp.js`**: el mismo motor que `DSP.swift`, portado a JavaScript (EQ, crossfeed, ancho, escena 3D, fuentes imagen con tamaño y rebote, FDN, normalización coherente, limitador y soft clip, más las opciones avanzadas). Las HRTF y la corrección XM5 se cargan de `docs/res/` (las mismas que usa la app). Corre dentro de un **AudioWorklet** (`worklet.js`), muestra por muestra y sin reservar memoria en el loop de audio.
 - **Captura de pestaña**: `getDisplayMedia` con `suppressLocalAudioPlayback`. La pestaña original queda en silencio y se escucha la versión procesada. Hace falta Chrome o Edge de escritorio y dejar marcado "Compartir audio de la pestaña". Safari y Firefox no dejan capturar el audio de otras pestañas, pero se puede usar **ARCHIVO** para procesar un audio local.
-- **`map3d.js`**: el mapa 3D portado a Canvas 2D, con órbita y arrastre de parlantes.
+- **`scenes.js`**: las mismas escenas que la app de Mac, con su sala y su decorado.
+- **`map3d.js`**: el mapa 3D portado a Canvas 2D, con órbita, arrastre de parlantes y decorado.
+- **Consumo**: el panel AVANZADO mide cada opción en el navegador con un motor aparte (1 s de audio, mejor de 3). En un M-series con Chrome: base ~4 % de un núcleo, HRTF +6.6 %, el resto ≤ 0.4 %.
 - **Lo que no tiene**: head tracking y procesamiento de todo el sistema. Para eso está la app de Mac.
 
 Para probarla localmente:

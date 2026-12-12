@@ -6,7 +6,7 @@ class VoidEQProcessor extends AudioWorkletProcessor {
     super();
     this.dsp = new VoidDSP(sampleRate);
     this.frames = 0;
-    this.port.onmessage = e => this.dsp.setParams(e.data);
+    this.port.onmessage = e => { if (e.data.hrtf) this.dsp.setHRTF(e.data.hrtf); else this.dsp.setParams(e.data); };
   }
 
   process(inputs, outputs) {

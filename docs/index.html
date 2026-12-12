@@ -86,16 +86,25 @@
         <div class="card-head small"><span class="idx">04</span><h3>ACÚSTICA DE SALA</h3><div class="spacer"></div>
           <label class="toggle"><input type="checkbox" id="roomOn"><span></span></label></div>
         <div id="roomCtl">
-          <div class="slider"><div class="sl-head"><span>ALTO DE TECHO</span><b id="heightV"></b></div><input type="range" id="height" min="22" max="45" step="1"></div>
+          <div class="slider"><div class="sl-head"><span>ANCHO</span><b id="rwidthV"></b></div><input type="range" id="rwidth" min="6" max="32" step="1"></div>
+          <div class="slider"><div class="sl-head"><span>LARGO</span><b id="rlengthV"></b></div><input type="range" id="rlength" min="6" max="40" step="1"></div>
+          <div class="slider"><div class="sl-head"><span>ALTO DE TECHO</span><b id="heightV"></b></div><input type="range" id="height" min="22" max="80" step="1"></div>
           <div class="label">TECHO</div>
           <div class="pills" data-room="vaulted"><button class="pill" data-v="0">PLANO</button><button class="pill" data-v="1">BOMBÉ</button></div>
           <div class="label">PISO</div>
           <div class="pills" data-room="carpet"><button class="pill" data-v="0">DURO</button><button class="pill" data-v="1">ALFOMBRA</button></div>
           <div class="label">MOBILIARIO</div>
           <div class="pills" data-room="furnished"><button class="pill" data-v="0">VACÍO</button><button class="pill" data-v="1">AMUEBLADO</button></div>
+          <div class="slider"><div class="sl-head"><span>REBOTE</span><b id="reflV"></b></div><input type="range" id="refl" min="0" max="100" step="5"></div>
           <div class="slider"><div class="sl-head"><span>MEZCLA SALA</span><b id="mixV"></b></div><input type="range" id="mix" min="-18" max="-6" step="1"></div>
-          <p class="note">6 REFLEXIONES TEMPRANAS POR PARLANTE (FUENTES IMAGEN) + COLA DIFUSA FDN</p>
+          <p class="note" id="roomNote"></p>
         </div>
+      </div>
+      <div class="sub-card">
+        <div class="card-head small"><span class="idx">05</span><h3>AVANZADO</h3><div class="spacer"></div>
+          <span class="label" id="costBase"></span><button class="pill" id="measure">MEDIR</button></div>
+        <div id="options"></div>
+        <p class="note">Cada opción muestra cuánto procesador agrega, medido en este navegador.</p>
       </div>
     </aside>
   </section>

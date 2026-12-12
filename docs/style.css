@@ -103,3 +103,11 @@ footer { margin-top: 18px; }
   .side { max-height: none; }
   .map-box { height: 460px; }
 }
+
+.note.warn { color: var(--red); }
+.opt { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); }
+.opt:first-child { border-top: 0; }
+.opt b { display: block; font-size: 10px; letter-spacing: 1px; }
+.opt small { display: block; color: var(--dim); font-size: 8px; letter-spacing: .8px; line-height: 1.5; margin-top: 3px; text-transform: uppercase; }
+.opt em { display: block; font-style: normal; font-size: 8px; letter-spacing: 1px; margin-top: 4px; color: #bbb; }
+#costBase { margin-right: 8px; }
